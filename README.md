@@ -1,0 +1,51 @@
+# Red Deck
+
+An old Android phone as a control deck for a Windows PC. Three screens:
+
+- **Playing** - VLC, Spotify, Edge, Chrome and every other player Windows knows.
+- **Apps and tabs** - open windows, apps pinned to the taskbar, and the tabs of Edge and Chrome.
+- **Films** - a folder of films (first D:\Movies, else Videos), with the places where VLC left them.
+
+- `pc/` – the PC program, Rust. Build: `cargo build --release` in `pc`.
+- `phone/` – the phone app, plain Java, Android 9 or newer. Build: `phone/build.ps1`.
+- `test/run.ps1` – runs the PC program on a hidden desktop with its own VLC and a silent player, and
+  plays the phone against it with the app's own link code. `-Tls TLSv1.3` tests the newer encryption.
+- `test/desk.ps1` – apps, windows and browser tabs, on a hidden desktop with an Edge profile of its own.
+- `test/on-phone.ps1` – runs the shrunk app code on a phone with USB debugging on: reading the picture and pairing.
+- `test/ui.ps1` – uses the app on a phone like a hand would: taps, drags, swipes, turning. Build the test copy first
+  with `phone/build.ps1 -Preview`. `-Only panels` runs one part, `-NoTabs` leaves out Edge.
+- `.tools/` – Java and Google's Android tools, used only by this project. Not in git.
+
+## Security rules
+
+- Every connection is TLS. The phone accepts only the certificate whose fingerprint was in the QR picture.
+- A pairing code works once, for two minutes, and stops after three wrong tries.
+- The PC keeps only a hash of each phone's key, in a file encrypted for this Windows account.
+  The phone keeps its key encrypted with a key that stays in Android's key store.
+- `hub.rs` (players), `desk.rs` (apps, windows, tabs) and `films.rs` hold every action a phone may do. Apps, windows,
+  tabs and films are named only by an id from the last list the PC sent. Commands, file names, web addresses and free
+  text are not among them.
+- Private browser windows (InPrivate, Incognito) send neither their tabs nor their title.
+- Without the firewall rule the program listens only on this PC itself (enough for a USB cable).
+  "Allow on Wi-Fi" adds a rule for this one program file and devices on the same network.
+- VLC's remote control is bound to this PC and has a random password. The settings from before are
+  kept as `vlcrc.before-red-deck`.
+
+## How things work
+
+- VLC is linked by itself: the program turns on VLC's own web interface in its settings file. A VLC that was open
+  before that has only play, previous, next and volume until it is started again.
+- Tabs are read the way a screen reader does it, so no browser extension is needed. Nothing is read unless the phone
+  shows that screen, and never the web page itself.
+- The icon is drawn in `pc/build.rs` (for the program file) and `phone/res/drawable/icon_front.xml`, in the same units.
+- Film pictures are made once by a hidden VLC at the lowest priority and kept in `%LOCALAPPDATA%\Red Deck\pictures`.
+  This waits while VLC plays or memory is short.
+
+## Parts by others
+
+- Outfit (letters), SIL Open Font License, see `phone/assets/outfit-licence.txt`
+- Material icons by Google and ZXing (reads the QR picture), Apache License 2.0
+
+## Later stages
+
+Claude alerts, a screen for code, more tests

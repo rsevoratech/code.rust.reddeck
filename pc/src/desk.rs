@@ -1,0 +1,632 @@
+//! What is open on this PC: apps with their windows, the apps pinned to the taskbar, and the tabs of
+//! Edge and Chrome. The phone names each only by an id from the last list, never by a path or address.
+//! Nothing is looked up unless the phone shows this screen.
+use crate::audio;
+use crate::net::{App, Client};
+use crate::util::{b64, sha256, wide};
+use serde_json::{Value, json};
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant, SystemTime};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, PROPERTYKEY, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::Ole::SafeArrayDestroy;
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY, ShellExecuteW};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{BOOL, GUID, PCWSTR, PWSTR, w};
+
+pub enum Msg {
+    /// Send the list, unless the phone already has this one.
+    Look(Arc<Client>, String),
+    Icon(Arc<Client>, String),
+    Do(Arc<Client>, Do),
+}
+
+/// The complete list of things a phone may do here.
+#[derive(Debug, PartialEq)]
+pub enum Do {
+    /// Bring an app to the front, or start it when it is pinned and closed.
+    App(String),
+    Window(String),
+    /// The same as a click on the cross: the app can still ask to save.
+    Shut(String),
+    Tab(String),
+    ShutTab(String),
+}
+
+impl Do {
+    pub fn parse(v: &Value) -> Option<Do> {
+        let id = v["id"].as_str().filter(|s| !s.is_empty() && s.len() <= 80)?.to_string();
+        Some(match v["a"].as_str()? {
+            "app" => Do::App(id),
+            "win" => Do::Window(id),
+            "shut" => Do::Shut(id),
+            "tab" => Do::Tab(id),
+            "shuttab" => Do::ShutTab(id),
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone)]
+struct Win {
+    h: isize,
+    title: String,
+    /// A private browser window: neither its title nor its tabs leave this PC.
+    private: bool,
+}
+
+impl Win {
+    fn hwnd(&self) -> HWND {
+        HWND(self.h as _)
+    }
+    fn id(&self) -> String {
+        format!("{:x}", self.h)
+    }
+}
+
+#[derive(Clone)]
+struct Open {
+    id: String,
+    name: String,
+    /// What Windows calls it: the program file, or "shell:AppsFolder\..." for a Store app.
+    source: String,
+    pin: Option<PathBuf>,
+    wins: Vec<Win>,
+}
+
+struct Tab {
+    id: String,
+    win: isize,
+    part: IUIAutomationElement,
+}
+
+fn id_of(source: &str) -> String {
+    b64(&sha256(source.to_lowercase().as_bytes())[..9]).replace('+', "-").replace('/', "_")
+}
+
+fn text(p: windows::core::Result<PWSTR>) -> Option<String> {
+    let p = p.ok()?;
+    let s = unsafe { p.to_string() }.ok();
+    unsafe { CoTaskMemFree(Some(p.0 as _)) };
+    s.filter(|s| !s.is_empty())
+}
+
+fn item(name: &str) -> Option<IShellItem2> {
+    unsafe { SHCreateItemFromParsingName(PCWSTR(wide(name).as_ptr()), None).ok() }
+}
+
+const DESCRIPTION: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x0CEF7D53_FA64_11D1_A203_0000F81FEDEE), pid: 3 };
+const TARGET: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xB9B4B3FC_2B51_4A42_B5D8_324146AFCF25), pid: 2 };
+const APP_ID: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 5 };
+
+fn windir() -> String {
+    std::env::var("SystemRoot").unwrap_or("C:\\Windows".into())
+}
+
+/// The apps the user pinned to the taskbar.
+fn pinned(dir: &PathBuf) -> Vec<Open> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
+            continue;
+        }
+        let name = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let Some(i) = item(&p.to_string_lossy()) else { continue };
+        let get = |k: &PROPERTYKEY| text(unsafe { i.GetString(k) });
+        let source = if get(&APP_ID).is_some_and(|a| a == "Microsoft.Windows.Explorer") {
+            windir() + "\\explorer.exe"
+        } else {
+            get(&TARGET).unwrap_or_else(|| p.to_string_lossy().into_owned())
+        };
+        out.push(Open { id: id_of(&source), name, source, pin: Some(p), wins: vec![] });
+    }
+    out.sort_by_key(|a| a.name.to_lowercase());
+    out
+}
+
+fn title(h: HWND) -> String {
+    let mut b = [0u16; 400];
+    let n = unsafe { GetWindowTextW(h, &mut b) };
+    String::from_utf16_lossy(&b[..n as usize])
+}
+
+fn class(h: HWND) -> String {
+    let mut b = [0u16; 100];
+    let n = unsafe { GetClassNameW(h, &mut b) };
+    String::from_utf16_lossy(&b[..n as usize])
+}
+
+/// The windows one would find in the taskbar, the front one first.
+fn windows() -> Vec<HWND> {
+    extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        let out = unsafe { &mut *(l.0 as *mut Vec<HWND>) };
+        unsafe {
+            let style = WINDOW_EX_STYLE(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32);
+            let owned = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
+            let app = style.contains(WS_EX_APPWINDOW) || !(owned || style.contains(WS_EX_TOOLWINDOW) || style.contains(WS_EX_NOACTIVATE));
+            let (mut hidden, mut pid) = (0u32, 0);
+            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut hidden as *mut _ as _, 4);
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if app && IsWindowVisible(h).as_bool() && hidden == 0 && pid != GetCurrentProcessId() && GetWindowTextLengthW(h) > 0
+                && !matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd")
+            {
+                out.push(h);
+            }
+        }
+        true.into()
+    }
+    let mut out = vec![];
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut out as *mut _ as isize));
+    }
+    out
+}
+
+fn source(h: HWND) -> Option<String> {
+    unsafe {
+        if class(h) == "ApplicationFrameWindow" {
+            // Store apps live in a window of Windows itself, which carries the app's name.
+            let s: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
+            let id = s.GetValue(&APP_ID).ok()?.to_string();
+            return (!id.is_empty()).then(|| format!("shell:AppsFolder\\{id}"));
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut b, mut n) = ([0u16; 1024], 1024u32);
+        let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
+        let file = String::from_utf16_lossy(&b[..n as usize]);
+        let (mut a, mut l) = ([0u16; 256], 256u32);
+        let store = file.contains("\\WindowsApps\\") && GetApplicationUserModelId(p, &mut l, Some(PWSTR(a.as_mut_ptr()))) == ERROR_SUCCESS;
+        let _ = CloseHandle(p);
+        r.ok()?;
+        Some(if store { format!("shell:AppsFolder\\{}", String::from_utf16_lossy(&a[..(l as usize).saturating_sub(1)])) } else { file })
+    }
+}
+
+fn app_name(source: &str) -> String {
+    let i = item(source);
+    let said = i.and_then(|i| unsafe {
+        if source.starts_with("shell:") { text(i.GetDisplayName(SIGDN_NORMALDISPLAY)) } else { text(i.GetString(&DESCRIPTION)) }
+    });
+    let file = || source.rsplit(['\\', '!']).next().unwrap_or("").trim_end_matches(".exe").to_string();
+    said.unwrap_or_else(file).chars().take(60).collect()
+}
+
+fn browser(source: &str) -> bool {
+    let s = source.to_lowercase();
+    s.ends_with("\\msedge.exe") || s.ends_with("\\chrome.exe")
+}
+
+fn is_private(name: &str) -> bool {
+    name.contains("InPrivate") || name.contains("(Incognito)")
+}
+
+/// Brings a window to the front. False when Windows did not let it.
+pub fn front(h: HWND) -> bool {
+    unsafe {
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindowAsync(h, SW_RESTORE);
+        }
+        // Windows lets only the program with the latest input change the front window; a mouse
+        // movement of nothing counts as that.
+        let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+        SendInput(&[nothing], size_of::<INPUT>() as i32);
+        let _ = SetForegroundWindow(h);
+        for _ in 0..12 {
+            let f = GetForegroundWindow();
+            // An open question of the app counts too.
+            if f == h || GetAncestor(f, GA_ROOTOWNER) == h {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+}
+
+#[derive(Debug, PartialEq, Default)]
+struct Named {
+    title: String,
+    group: String,
+    sound: bool,
+    asleep: bool,
+    pinned: bool,
+}
+
+/// Browsers add notes to a tab's name, such as " - Sleeping - Memory usage - 76.0 MB".
+fn named(full: &str) -> Named {
+    let mut n = Named::default();
+    let mut s = full;
+    while let Some((rest, last)) = s.rsplit_once(" - ") {
+        let mb = last.ends_with(" MB") || last.ends_with(" GB") || last.ends_with(" KB");
+        if mb && let Some(r) = rest.strip_suffix(" - Memory usage").or(rest.strip_suffix(" - High memory usage")) {
+            s = r;
+            continue;
+        }
+        let group = last.strip_prefix("Part of tab group ").or(last.strip_prefix("Part of group "));
+        match last {
+            "Sleeping" | "Discarded" | "Inactive tab" => n.asleep = true,
+            "Audio playing" | "Playing audio" => n.sound = true,
+            "Pinned" => n.pinned = true,
+            "Audio muted" | "Muted" | "Unpinned" => {}
+            _ if group.is_some() => n.group = group.unwrap_or("").chars().take(40).collect(),
+            _ => break,
+        }
+        s = rest;
+    }
+    n.title = s.trim().chars().take(160).collect();
+    n
+}
+
+/// Reads the tab bars of browser windows the way a screen reader does.
+struct Reader {
+    ui: IUIAutomation2,
+    parts: IUIAutomationCacheRequest,
+    tabs: IUIAutomationCacheRequest,
+    all: IUIAutomationCondition,
+    is_tab: IUIAutomationCondition,
+    is_button: IUIAutomationCondition,
+    /// Where each window has its tab bar, so it is searched only once.
+    bars: HashMap<isize, (IUIAutomationElement, bool)>,
+}
+
+impl Reader {
+    fn new() -> windows::core::Result<Reader> {
+        unsafe {
+            let ui: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+            ui.SetAutoSetFocus(false)?;
+            // A browser that hangs must not hang this.
+            ui.SetConnectionTimeout(1500)?;
+            ui.SetTransactionTimeout(1500)?;
+            let parts = ui.CreateCacheRequest()?;
+            for p in [UIA_ControlTypePropertyId, UIA_ClassNamePropertyId, UIA_NamePropertyId] {
+                parts.AddProperty(p)?;
+            }
+            let tabs = ui.CreateCacheRequest()?;
+            for p in [UIA_NamePropertyId, UIA_SelectionItemIsSelectedPropertyId] {
+                tabs.AddProperty(p)?;
+            }
+            let kind = |k: UIA_CONTROLTYPE_ID| ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(k.0));
+            let (all, is_tab, is_button) = (ui.CreateTrueCondition()?, kind(UIA_TabItemControlTypeId)?, kind(UIA_ButtonControlTypeId)?);
+            Ok(Reader { parts, tabs, all, is_tab, is_button, bars: HashMap::new(), ui })
+        }
+    }
+
+    /// Finds the tab bar and whether the window is a private one. Never goes into the web page.
+    fn search(&self, h: HWND) -> Option<(IUIAutomationElement, bool)> {
+        unsafe {
+            let mut todo = VecDeque::from([(self.ui.ElementFromHandleBuildCache(h, &self.parts).ok()?, 0)]);
+            let (mut private, mut seen) = (false, 0);
+            while let Some((e, depth)) = todo.pop_front() {
+                seen += 1;
+                let kind = e.CachedControlType().unwrap_or_default();
+                let class = e.CachedClassName().unwrap_or_default().to_string();
+                private |= is_private(&e.CachedName().unwrap_or_default().to_string());
+                if kind == UIA_TabControlTypeId {
+                    return Some((e, private));
+                }
+                let page = kind == UIA_DocumentControlTypeId || kind == UIA_ToolBarControlTypeId || kind == UIA_EditControlTypeId;
+                if page || depth > 9 || seen > 150 || matches!(class.as_str(), "MultiContentsView" | "ContentsWebView" | "Chrome_RenderWidgetHostHWND") {
+                    continue;
+                }
+                let Ok(l) = e.FindAllBuildCache(TreeScope_Children, &self.all, &self.parts) else { continue };
+                for i in 0..l.Length().unwrap_or(0) {
+                    todo.extend(l.GetElement(i).ok().map(|c| (c, depth + 1)));
+                }
+            }
+            None
+        }
+    }
+
+    fn list(&mut self, h: HWND) -> Option<(Vec<(String, Named, bool, IUIAutomationElement)>, bool)> {
+        for fresh in [false, true] {
+            if fresh || !self.bars.contains_key(&(h.0 as isize)) {
+                let b = self.search(h)?;
+                self.bars.insert(h.0 as isize, b);
+            }
+            let (bar, private) = &self.bars[&(h.0 as isize)];
+            if *private {
+                return Some((vec![], true));
+            }
+            let Ok(l) = (unsafe { bar.FindAllBuildCache(TreeScope_Descendants, &self.is_tab, &self.tabs) }) else { continue };
+            let mut out = vec![];
+            for i in 0..unsafe { l.Length() }.unwrap_or(0).min(300) {
+                let Ok(e) = (unsafe { l.GetElement(i) }) else { continue };
+                let name = unsafe { e.CachedName() }.unwrap_or_default().to_string();
+                let on = unsafe { e.GetCachedPropertyValue(UIA_SelectionItemIsSelectedPropertyId) }.is_ok_and(|v| bool::try_from(&v).unwrap_or(false));
+                let Some(id) = number(&e) else { continue };
+                out.push((id, named(&name), on, e));
+            }
+            if !out.is_empty() {
+                return Some((out, false));
+            }
+        }
+        None
+    }
+
+    fn select(&self, e: &IUIAutomationElement) -> bool {
+        unsafe { e.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId).and_then(|p| p.Select()) }.is_ok()
+    }
+
+    /// Presses the tab's own cross. Narrow tabs show it only while they are the chosen one.
+    fn close(&self, e: &IUIAutomationElement) -> bool {
+        for again in [false, true] {
+            if again {
+                self.select(e);
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            let press = unsafe {
+                e.FindFirst(TreeScope_Children, &self.is_button)
+                    .and_then(|b| b.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId))
+                    .and_then(|p| p.Invoke())
+            };
+            if press.is_ok() {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// The number Windows keeps for a part of a window as long as it exists.
+fn number(e: &IUIAutomationElement) -> Option<String> {
+    unsafe {
+        let a = e.GetRuntimeId().ok()?;
+        let s = a.as_ref().filter(|a| a.cDims == 1 && a.cbElements == 4).map(|a| {
+            let n = std::slice::from_raw_parts(a.pvData as *const i32, a.rgsabound[0].cElements as usize);
+            n.iter().map(|n| format!("{n:x}")).collect::<Vec<_>>().join(".")
+        });
+        let _ = SafeArrayDestroy(a);
+        s.filter(|s| !s.is_empty() && s.len() <= 80)
+    }
+}
+
+struct Desk {
+    pins: Option<PathBuf>,
+    /// The pinned apps, and when their folder was last changed.
+    pinned: (Option<SystemTime>, Vec<Open>),
+    names: HashMap<String, String>,
+    apps: Vec<Open>,
+    tabs: Vec<Tab>,
+    reader: Option<Reader>,
+}
+
+pub fn default_pins() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"))
+}
+
+pub fn run(app: Arc<App>, pins: Option<PathBuf>, rx: Receiver<Msg>) {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    let mut d = Desk { pins, pinned: (None, vec![]), names: HashMap::new(), apps: vec![], tabs: vec![], reader: None };
+    loop {
+        let m = if d.reader.is_some() {
+            match rx.recv_timeout(Duration::from_secs(30)) {
+                Err(RecvTimeoutError::Timeout) => {
+                    // Nobody looks any more; the browsers need not keep anything ready.
+                    (d.reader, d.tabs) = (None, vec![]);
+                    continue;
+                }
+                r => r.ok(),
+            }
+        } else {
+            rx.recv().ok()
+        };
+        match m {
+            None => return,
+            Some(Msg::Look(c, has)) => d.send(&c, &has),
+            Some(Msg::Icon(c, id)) => {
+                let data = d.apps.iter().find(|a| a.id == id).and_then(|a| audio::picture(&a.source)).map(|b| b64(&b));
+                c.send(&json!({"t": "icon", "id": id, "size": audio::ICON, "data": data}).to_string());
+            }
+            Some(Msg::Do(c, what)) => {
+                if let Err(why) = d.act(&what) {
+                    c.send(&json!({"t": "note", "s": why}).to_string());
+                }
+                std::thread::sleep(Duration::from_millis(200));
+                d.send(&c, "");
+                let _ = app.hub.send(crate::hub::Ev::Look);
+            }
+        }
+    }
+}
+
+impl Desk {
+    fn look(&mut self) -> Value {
+        if let Some(dir) = &self.pins {
+            let changed = std::fs::metadata(dir).and_then(|m| m.modified()).ok();
+            if changed.is_none() || changed != self.pinned.0 {
+                self.pinned = (changed, pinned(dir));
+            }
+        }
+        let mut apps = self.pinned.1.clone();
+        let mut more: Vec<Open> = vec![];
+        let front = unsafe { GetForegroundWindow() }.0 as isize;
+        for h in windows() {
+            let Some(source) = source(h) else { continue };
+            let id = id_of(&source);
+            let t = title(h);
+            let win = Win { h: h.0 as isize, private: browser(&source) && is_private(&t), title: t };
+            if let Some(a) = apps.iter_mut().chain(&mut more).find(|a| a.id == id) {
+                a.wins.push(win);
+                continue;
+            }
+            let name = self.names.entry(source.clone()).or_insert_with(|| app_name(&source)).clone();
+            more.push(Open { id, name, source, pin: None, wins: vec![win] });
+        }
+        more.sort_by_key(|a| a.name.to_lowercase());
+        apps.extend(more);
+
+        self.tabs.clear();
+        let mut browsers = vec![];
+        if self.reader.is_none() {
+            self.reader = Reader::new().ok();
+        }
+        if let Some(r) = &mut self.reader {
+            r.bars.retain(|h, _| apps.iter().any(|a| a.wins.iter().any(|w| w.h == *h)));
+            for a in apps.iter_mut().filter(|a| browser(&a.source)) {
+                for w in a.wins.iter_mut().filter(|w| !w.private) {
+                    if unsafe { IsHungAppWindow(w.hwnd()) }.as_bool() {
+                        continue;
+                    }
+                    let Some((list, private)) = r.list(w.hwnd()) else { continue };
+                    w.private = private;
+                    let mut tabs = vec![];
+                    for (id, n, on, part) in list {
+                        tabs.push(json!({"id": id, "title": n.title, "on": on, "sound": n.sound, "asleep": n.asleep, "group": n.group, "pinned": n.pinned}));
+                        self.tabs.push(Tab { id, win: w.h, part });
+                    }
+                    if !tabs.is_empty() {
+                        browsers.push(json!({"win": w.id(), "app": a.id, "name": a.name, "tabs": tabs}));
+                    }
+                }
+            }
+        }
+        let list: Vec<_> = apps
+            .iter()
+            .map(|a| {
+                let wins: Vec<_> = a
+                    .wins
+                    .iter()
+                    .map(|w| json!({"id": w.id(), "title": if w.private { "Private window" } else { w.title.as_str() }}))
+                    .collect();
+                json!({"id": a.id, "name": a.name, "pin": a.pin.is_some(), "front": a.wins.iter().any(|w| w.h == front), "wins": wins})
+            })
+            .collect();
+        self.apps = apps;
+        json!({"t": "desk", "apps": list, "browsers": browsers})
+    }
+
+    fn send(&mut self, c: &Client, has: &str) {
+        let mut v = self.look();
+        let tag = b64(&sha256(v.to_string().as_bytes())[..9]);
+        if tag != has {
+            v["tag"] = tag.into();
+            c.send(&v.to_string());
+        }
+    }
+
+    fn win(&self, id: &str) -> Option<HWND> {
+        let w = self.apps.iter().flat_map(|a| &a.wins).find(|w| w.id() == id)?.hwnd();
+        unsafe { IsWindow(Some(w)) }.as_bool().then_some(w)
+    }
+
+    fn act(&mut self, what: &Do) -> Result<(), &'static str> {
+        const GONE: &str = "That is not open any more";
+        const BEHIND: &str = "Windows kept another window in front";
+        let show = |h: HWND| if front(h) { Ok(()) } else { Err(BEHIND) };
+        match what {
+            Do::App(id) => {
+                let a = self.apps.iter().find(|a| a.id == *id).ok_or(GONE)?;
+                if let Some(w) = a.wins.first() {
+                    return show(w.hwnd());
+                }
+                let file = wide(&a.pin.as_ref().ok_or(GONE)?.to_string_lossy());
+                let r = unsafe {
+                    SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
+                    let _ = AllowSetForegroundWindow(ASFW_ANY);
+                    ShellExecuteW(None, w!("open"), PCWSTR(file.as_ptr()), None, None, SW_SHOWNORMAL)
+                };
+                if r.0 as isize <= 32 {
+                    return Err("Windows could not start that app");
+                }
+                let (id, end) = (id.clone(), Instant::now() + Duration::from_secs(5));
+                while Instant::now() < end && !windows().iter().any(|h| source(*h).is_some_and(|s| id_of(&s) == id)) {
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+                Ok(())
+            }
+            Do::Window(id) => show(self.win(id).ok_or(GONE)?),
+            Do::Shut(id) => {
+                let h = self.win(id).ok_or(GONE)?;
+                unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) }.map_err(|_| "Windows did not allow closing that")?;
+                for _ in 0..15 {
+                    if !unsafe { IsWindow(Some(h)) }.as_bool() {
+                        return Ok(());
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                front(h);
+                Err("It is still open and may be asking something on the PC")
+            }
+            Do::Tab(id) => {
+                let t = self.tabs.iter().find(|t| t.id == *id).ok_or(GONE)?;
+                if !self.reader.as_ref().is_some_and(|r| r.select(&t.part)) {
+                    return Err(GONE);
+                }
+                show(HWND(t.win as _))
+            }
+            Do::ShutTab(id) => {
+                let t = self.tabs.iter().find(|t| t.id == *id).ok_or(GONE)?;
+                let done = self.reader.as_ref().is_some_and(|r| r.close(&t.part));
+                if done { Ok(()) } else { Err("The browser does not let that tab be closed") }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn notes_are_taken_off_tab_names() {
+        let n = named("A - B - Part of tab group Moments - Discarded - Memory usage - 36.8 MB");
+        assert_eq!((n.title.as_str(), n.group.as_str(), n.asleep), ("A - B", "Moments", true));
+        assert_eq!(named("Song - YouTube - Audio playing"), Named { title: "Song - YouTube".into(), sound: true, ..Default::default() });
+        assert_eq!(named("My 5 MB").title, "My 5 MB");
+        assert_eq!(named("Disk - 5 MB").title, "Disk - 5 MB");
+        assert!(named("Mail - Pinned").pinned);
+    }
+    #[test]
+    fn private_windows_are_known() {
+        assert!(is_private("Bank - [InPrivate] - Microsoft Edge") && is_private("Bank - Google Chrome (Incognito)"));
+        assert!(!is_private("Bank - Google Chrome"));
+    }
+    #[test]
+    fn only_known_wishes() {
+        let p = |a: &str, id: &str| Do::parse(&json!({"a": a, "id": id}));
+        assert_eq!(p("tab", "2a.1"), Some(Do::Tab("2a.1".into())));
+        assert_eq!(p("run", "calc.exe"), None);
+        assert_eq!(p("app", ""), None);
+        assert_eq!(p("app", &"x".repeat(200)), None);
+        assert!(Do::parse(&json!({"a": "app", "id": 5})).is_none());
+    }
+    /// Counts what is open on this PC and how long that takes. Prints no names.
+    #[test]
+    #[ignore]
+    fn measure_this_pc() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let mut d = Desk { pins: default_pins(), pinned: (None, vec![]), names: HashMap::new(), apps: vec![], tabs: vec![], reader: None };
+        for _ in 0..5 {
+            let t = Instant::now();
+            let v = d.look();
+            let pins = d.apps.iter().filter(|a| a.pin.is_some()).count();
+            let wins: usize = d.apps.iter().map(|a| a.wins.len()).sum();
+            println!("{} ms: {} apps, {pins} pinned, {wins} windows, {} tabs, {} bytes", t.elapsed().as_millis(), d.apps.len(), d.tabs.len(), v.to_string().len());
+        }
+        for a in &d.apps {
+            println!("{} | {} | open {} | icon {}", a.name, a.source.rsplit('\\').next().unwrap_or(""), a.wins.len(), audio::picture(&a.source).is_some());
+        }
+        let mut ids: Vec<_> = d.tabs.iter().map(|t| t.id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), d.tabs.len());
+    }
+}

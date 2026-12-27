@@ -1,0 +1,8 @@
+.tools/
+target/
+phone/out/
+*.apk
+*.keystore
+test/*.png
+ready/
+test/shots/

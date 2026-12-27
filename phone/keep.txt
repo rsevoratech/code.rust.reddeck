@@ -1,0 +1,3 @@
+# The scanner library asks its lists of constants for their values by name. Without this line the
+# shrinker removes them and no picture is ever read. test/on-phone.ps1 checks it on a real phone.
+-keepclassmembers enum * { public static **[] values(); public static ** valueOf(java.lang.String); }
