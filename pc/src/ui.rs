@@ -2,7 +2,7 @@
 use crate::net::{self, App};
 use crate::store::{PAIR_TIME, Pairing};
 use crate::util::wide;
-use crate::{films, system};
+use crate::{films, setup, system};
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
@@ -37,7 +37,7 @@ const WIFI: usize = 102;
 const FILMS: usize = 103;
 const BOOT: usize = 104;
 const FORGET: usize = 105;
-const QUIT: usize = 106;
+pub const QUIT: usize = 106;
 const BUTTONS: [usize; 6] = [PAIR, WIFI, FILMS, BOOT, FORGET, QUIT];
 
 const W: i32 = 400;
@@ -66,6 +66,7 @@ struct Ui {
     icon: HICON,
     pair_from: Option<Instant>,
     note: String,
+    installed: bool,
     boot_on: bool,
     listening: bool,
     taskbar: u32,
@@ -123,6 +124,7 @@ pub fn run(app: Arc<App>, quiet: bool) -> windows::core::Result<()> {
             icon,
             pair_from: None,
             note: String::new(),
+            installed: setup::is_installed(),
             boot_on: system::starts_with_windows(),
             listening: false,
             taskbar: RegisterWindowMessageW(w!("TaskbarCreated")),
@@ -175,6 +177,7 @@ fn label(u: &Ui, id: usize) -> &'static str {
         PAIR => "Pair a phone",
         WIFI => "Allow on Wi-Fi",
         FILMS => "Film folder",
+        BOOT if !u.installed => "Install on this PC",
         BOOT if u.boot_on => "Starts with Windows",
         BOOT => "Start with Windows",
         FORGET => "Forget phones",
@@ -373,7 +376,15 @@ fn click(h: HWND, id: usize) {
         }
         BOOT => {
             with(|u| {
-                system::start_with_windows(!u.boot_on);
+                let me = std::env::current_exe();
+                if !u.installed {
+                    // The installer closes this window and opens the installed program.
+                    if let Err(e) = me.and_then(|m| std::process::Command::new(m).arg("--install").spawn()) {
+                        u.note = format!("The installer did not start: {e}");
+                    }
+                    return;
+                }
+                system::start_with_windows(me.ok().as_deref().filter(|_| !u.boot_on));
                 u.boot_on = system::starts_with_windows();
             });
         }

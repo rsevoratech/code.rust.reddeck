@@ -1,7 +1,7 @@
-//! The two things that touch Windows settings, each only after a click: the firewall rule and
-//! starting with Windows.
+//! The two things that touch Windows settings: the firewall rule, only after a click, and starting with Windows.
 use crate::util::wide;
 use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
@@ -11,33 +11,48 @@ use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, Shel
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{PCWSTR, w};
 
-fn exe() -> String {
-    std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()
+fn exe() -> PathBuf {
+    std::env::current_exe().unwrap_or_default()
 }
 
 fn netsh() -> String {
     std::env::var("SystemRoot").unwrap_or("C:\\Windows".into()) + "\\System32\\netsh.exe"
 }
 
-/// Whether the firewall rule for exactly this program file exists.
-pub fn wifi_allowed() -> bool {
+/// The firewall's own words about the rules with our name, in small letters.
+fn rules() -> String {
+    if crate::test_arg("--firewall").is_some() {
+        return String::new(); // the installer's test leaves the firewall alone
+    }
     let out = std::process::Command::new(netsh())
         .args(["advfirewall", "firewall", "show", "rule", "name=Red Deck", "verbose"])
         .creation_flags(CREATE_NO_WINDOW.0)
         .output();
-    out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains(&exe().to_lowercase()))
+    out.map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase()).unwrap_or_default()
 }
 
-/// Asks for administrator approval and adds the rule: this program only, and only from
-/// devices on the same network.
+/// Whether there is a rule of ours, for any place of the program.
+pub fn has_rule() -> bool {
+    rules().contains("reddeck.exe")
+}
+
+/// Whether the rule for exactly this program file exists.
+pub fn allowed(file: &Path) -> bool {
+    let end = format!(" {}", file.display()).to_lowercase();
+    rules().lines().any(|l| l.trim_end().ends_with(&end))
+}
+
+pub fn wifi_allowed() -> bool {
+    allowed(&exe())
+}
+
 pub fn allow_wifi() -> bool {
-    let (file, args) = (
-        wide(&netsh()),
-        wide(&format!(
-            "advfirewall firewall add rule name=\"Red Deck\" dir=in action=allow program=\"{}\" remoteip=localsubnet profile=any",
-            exe()
-        )),
-    );
+    allow(&exe())
+}
+
+/// Asks for administrator approval and runs Windows' own firewall tool.
+fn firewall(args: &str) {
+    let (file, args) = (wide(&netsh()), wide(&format!("advfirewall firewall {args}")));
     let mut i = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS,
@@ -48,13 +63,24 @@ pub fn allow_wifi() -> bool {
         ..Default::default()
     };
     unsafe {
-        if ShellExecuteExW(&mut i).is_err() {
-            return false;
+        if ShellExecuteExW(&mut i).is_ok() {
+            WaitForSingleObject(i.hProcess, INFINITE);
+            let _ = CloseHandle(i.hProcess);
         }
-        WaitForSingleObject(i.hProcess, INFINITE);
-        let _ = CloseHandle(i.hProcess);
     }
-    wifi_allowed()
+}
+
+/// Lets devices on the same network reach this program file only. A rule for another place is moved, so none is
+/// left over.
+pub fn allow(file: &Path) -> bool {
+    let what = format!("dir=in action=allow program=\"{}\" remoteip=localsubnet profile=any", file.display());
+    let how = if has_rule() { "set rule name=\"Red Deck\" new" } else { "add rule name=\"Red Deck\"" };
+    firewall(&format!("{how} {what}"));
+    allowed(file)
+}
+
+pub fn remove_rule() {
+    firewall("delete rule name=\"Red Deck\"");
 }
 
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
@@ -63,10 +89,11 @@ pub fn starts_with_windows() -> bool {
     unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("Red Deck"), RRF_RT_REG_SZ, None, None, None) == ERROR_SUCCESS }
 }
 
-pub fn start_with_windows(on: bool) {
+/// Starts this program file with Windows, or none.
+pub fn start_with_windows(file: Option<&Path>) {
     unsafe {
-        if on {
-            let v = wide(&format!("\"{}\" --quiet", exe()));
+        if let Some(f) = file {
+            let v = wide(&format!("\"{}\" --quiet", f.display()));
             let _ = RegSetKeyValueW(HKEY_CURRENT_USER, RUN, w!("Red Deck"), REG_SZ.0, Some(v.as_ptr() as _), v.len() as u32 * 2);
         } else {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Red Deck"));

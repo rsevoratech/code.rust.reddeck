@@ -6,6 +6,7 @@ mod films;
 mod hub;
 mod media;
 mod net;
+mod setup;
 mod store;
 mod system;
 mod ui;
@@ -33,6 +34,18 @@ fn test_arg(name: &str) -> Option<String> {
     a.next()
 }
 
+/// Tests write to a corner of the registry of their own.
+fn other_registry(name: &str) {
+    use windows::Win32::System::Registry::*;
+    unsafe {
+        let mut k = HKEY::default();
+        let made = RegCreateKeyW(HKEY_CURRENT_USER, PCWSTR(util::wide(name).as_ptr()), &mut k);
+        if made.ok().and_then(|_| RegOverridePredefKey(HKEY_CURRENT_USER, Some(k)).ok()).is_err() {
+            stop("The test registry could not be opened.");
+        }
+    }
+}
+
 fn stop(why: &str) -> ! {
     unsafe {
         MessageBoxW(None, PCWSTR(util::wide(why).as_ptr()), w!("Red Deck"), MB_OK | MB_ICONERROR);
@@ -44,8 +57,21 @@ fn main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
+    if let Some(k) = test_arg("--registry") {
+        other_registry(&k);
+    }
+    if let Some(f) = test_arg("--vlcrc") {
+        let _ = vlc::OTHER_FILE.set(f.into());
+    }
+    let has = |a: &str| std::env::args().any(|x| x == a);
+    let quiet = has("--quiet");
+    if has("--install") {
+        return setup::install().unwrap_or_else(|e| stop(&format!("Red Deck could not be installed.\n{e}")));
+    }
+    if has("--uninstall") {
+        return setup::uninstall(quiet).unwrap_or_else(|e| stop(&format!("Red Deck could not be removed.\n{e}")));
+    }
     let port = test_arg("--port").and_then(|p| p.parse().ok()).unwrap_or(PORT);
-    let quiet = std::env::args().any(|a| a == "--quiet");
     let name = util::wide(&format!("Local\\RedDeck-{port}"));
     let _one = unsafe {
         let m = CreateMutexW(None, false, PCWSTR(name.as_ptr()));
@@ -61,9 +87,6 @@ fn main() {
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Red Deck")))
         .unwrap_or_else(|| stop("Windows did not name a folder for settings."));
-    if let Some(f) = test_arg("--vlcrc") {
-        let _ = vlc::OTHER_FILE.set(f.into());
-    }
     let store = store::Store::open(&dir).unwrap_or_else(|e| stop(&format!("Red Deck could not read its settings.\n{e}")));
     let (tx, rx) = std::sync::mpsc::channel();
     let (films_tx, films_rx) = std::sync::mpsc::channel();

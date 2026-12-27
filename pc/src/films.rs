@@ -297,7 +297,7 @@ impl Shelf {
         }
         let from = self.lengths.get(id).filter(|l| **l > 0).map_or(300, |l| l / 5000);
         let child = Command::new(vlc)
-            .args(["-I", "dummy", "--dummy-quiet", "--ignore-config", "--no-one-instance", "--no-audio", "--no-spu", "--no-osd"])
+            .args(["-I", "dummy", "--dummy-quiet", "--ignore-config", "--no-one-instance", "--no-audio", "--aout", "adummy", "--no-spu", "--no-osd"])
             .args(["--avcodec-hw=none", "--avcodec-threads=1", "--avcodec-skiploopfilter=4", "--vout=dummy", "--video-filter=scene"])
             .args(["--scene-format=jpg", "--scene-width=640", "--scene-ratio=1000", "--scene-prefix=p", "--run-time=1", "--play-and-exit"])
             .arg(format!("--scene-path={}", tmp.display()))

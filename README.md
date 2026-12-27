@@ -8,9 +8,15 @@ An old Android phone as a control deck for a Windows PC. Three screens:
 
 - `pc/` – the PC program, Rust. Build: `cargo build --release` in `pc`.
 - `phone/` – the phone app, plain Java, Android 9 or newer. Build: `phone/build.ps1`.
+
+`RedDeck.exe --install` (or "Install on this PC" in its window) puts the program in `%LOCALAPPDATA%\Programs\Red Deck`,
+with a Start menu entry and starting with Windows, or updates an installed one. Windows' list of apps removes it again,
+with its settings, its firewall rule and its change to VLC.
+
 - `test/run.ps1` – runs the PC program on a hidden desktop with its own VLC and a silent player, and
   plays the phone against it with the app's own link code. `-Tls TLSv1.3` tests the newer encryption.
 - `test/desk.ps1` – apps, windows and browser tabs, on a hidden desktop with an Edge profile of its own.
+- `test/setup.ps1` – installs, updates and removes a test build, with folders and registry entries of its own.
 - `test/on-phone.ps1` – runs the shrunk app code on a phone with USB debugging on: reading the picture and pairing.
 - `test/ui.ps1` – uses the app on a phone like a hand would: taps, drags, swipes, turning. Build the test copy first
   with `phone/build.ps1 -Preview`. `-Only panels` runs one part, `-NoTabs` leaves out Edge.

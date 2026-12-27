@@ -98,6 +98,26 @@ pub fn ensure_link() {
     let _ = std::fs::write(&tmp, connected_text(&old, &password)).and_then(|_| std::fs::rename(&tmp, &file));
 }
 
+/// The settings with our web interface switched off again; any other interface stays.
+fn undone_text(text: &str) -> String {
+    let left: Vec<&str> = value(text, "extraintf").unwrap_or("").split(':').filter(|x| !x.is_empty() && *x != "http").collect();
+    let t = set(text, "extraintf", &left.join(":"));
+    let t = [("http-host", ""), ("http-port", "8080"), ("http-password", "")].iter().fold(t, |t, (k, v)| set(&t, k, v));
+    let nl = if t.contains("\r\n") { "\r\n" } else { "\n" };
+    let off = |l: &str| ["http-host=", "http-port=", "http-password="].iter().any(|k| l.starts_with(k)) || l == "extraintf=";
+    t.lines().map(|l| if off(l) { format!("#{l}{nl}") } else { format!("{l}{nl}") }).collect()
+}
+
+/// Switches the web interface off again, if it is the one Red Deck switched on.
+pub fn undo_link() {
+    let Some(file) = settings_file() else { return };
+    let Ok(old) = std::fs::read_to_string(&file) else { return };
+    if link(&old).is_some_and(|l| l.port == PORT) {
+        let tmp = file.with_file_name("vlcrc.red-deck-new");
+        let _ = std::fs::write(&tmp, undone_text(&old)).and_then(|_| std::fs::rename(&tmp, &file));
+    }
+}
+
 /// Where VLC is installed.
 pub fn program() -> Option<PathBuf> {
     let mut b = [0u16; 512];
@@ -283,6 +303,11 @@ mod tests {
         assert!(link(&on).unwrap() == Link { port: PORT, password: "abc".into() });
         assert!(on.contains("volume-step=5\r\n") && on.contains("\nhttp-host=127.0.0.1\r\n"));
         assert_eq!(on.lines().count(), RC.lines().count());
+    }
+    #[test]
+    fn undoing_brings_the_old_text_back() {
+        assert_eq!(undone_text(&connected_text(RC, "abc")), RC);
+        assert!(undone_text(&connected_text("extraintf=rc\n", "p")).starts_with("extraintf=rc\n#http-host="));
     }
     #[test]
     fn other_interfaces_are_kept() {
