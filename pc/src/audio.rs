@@ -99,12 +99,12 @@ pub fn icon(programs: &[(u32, String)], program: &str) -> Option<Vec<u8>> {
         let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
         let _ = CloseHandle(h);
         r.ok()?;
-        picture(&String::from_utf16_lossy(&b[..n as usize]))
+        picture(&String::from_utf16_lossy(&b[..n as usize]), ICON)
     }
 }
 
-/// The icon of a program file or Store app as ICON x ICON points of blue, green, red and alpha.
-pub fn picture(name: &str) -> Option<Vec<u8>> {
+/// The icon of a program file, Store app or .ico file as size x size points of blue, green, red and alpha.
+pub fn picture(name: &str, size: i32) -> Option<Vec<u8>> {
     unsafe {
         let item: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(crate::util::wide(name).as_ptr()), None).ok()?;
         let bmp = item.GetImage(SIZE { cx: ASKED, cy: ASKED }, SIIGBF_ICONONLY).ok()?;
@@ -124,7 +124,7 @@ pub fn picture(name: &str) -> Option<Vec<u8>> {
         let lines = GetDIBits(dc, bmp, 0, ASKED as u32, Some(px.as_mut_ptr() as _), &mut info, DIB_RGB_COLORS);
         ReleaseDC(None, dc);
         let _ = DeleteObject(bmp.into());
-        (lines == ASKED).then(|| tidy(&px, ASKED as usize, ICON as usize)).flatten()
+        (lines == ASKED).then(|| tidy(&px, ASKED as usize, size as usize)).flatten()
     }
 }
 
@@ -148,7 +148,14 @@ fn tidy(px: &[u8], n: usize, out: usize) -> Option<Vec<u8>> {
         r
     };
     let far = |a: [i32; 4], b: [i32; 4]| (0..4).map(|k| (a[k] - b[k]).abs()).max().unwrap_or(0);
-    let mut part = around((0, 0, n, n), &|c| c[3] > 8)?;
+    let seen = |c: [i32; 4]| c[3] > 8;
+    let mut part = around((0, 0, n, n), &seen)?;
+    // Windows puts a thin frame around an icon that exists only in a small size.
+    let (mx, my) = ((part.0 + part.2) / 2, (part.1 + part.3) / 2);
+    let sides = |d: usize| [(mx, part.1 + d), (mx, part.3 - 1 - d), (part.0 + d, my), (part.2 - 1 - d, my)].map(|p| seen(at(p.0, p.1)));
+    if part.2 - part.0 > 40 && part.3 - part.1 > 40 && sides(0) == [true; 4] && sides(6) == [false; 4] {
+        part = around((part.0 + 6, part.1 + 6, part.2 - 6, part.3 - 6), &seen)?;
+    }
     let mut plate = false;
     for _ in 0..3 {
         let c = at(part.0, part.1);
@@ -218,6 +225,23 @@ mod tests {
     use super::*;
     fn draw(n: usize, f: impl Fn(usize, usize) -> [u8; 4]) -> Vec<u8> {
         (0..n * n).flat_map(|i| f(i % n, i / n)).collect()
+    }
+    #[test]
+    fn small_icons_lose_the_frame() {
+        let n = 128;
+        let mut px = vec![0u8; n * n * 4];
+        for y in 0..n {
+            for x in 0..n {
+                let edge = |v: usize| v < 5 || v >= n - 5; // as thick as Windows draws it
+                let (frame, sign) = (edge(x) != edge(y), (56..72).contains(&x) && (56..72).contains(&y));
+                if frame || sign {
+                    px[(y * n + x) * 4..][..4].copy_from_slice(if sign { &[10, 200, 10, 255] } else { &[255; 4] });
+                }
+            }
+        }
+        let out = tidy(&px, n, 32).unwrap();
+        assert_eq!(out[(16 * 32 + 16) * 4..][..4], [10, 200, 10, 255]);
+        assert_eq!(out[(16 * 32 + 2) * 4..][..4], [10, 200, 10, 255]);
     }
     #[test]
     fn icons_lose_their_rim_and_plate() {

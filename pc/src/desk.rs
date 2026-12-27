@@ -3,6 +3,7 @@
 //! Nothing is looked up unless the phone shows this screen.
 use crate::audio;
 use crate::net::{App, Client};
+use crate::tiles::{self, Tile, Tiles};
 use crate::util::{b64, sha256, wide};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -43,6 +44,8 @@ pub enum Do {
     Shut(String),
     Tab(String),
     ShutTab(String),
+    /// Go to one of the user's shortcuts, or open it.
+    Tile(String),
 }
 
 impl Do {
@@ -54,6 +57,7 @@ impl Do {
             "shut" => Do::Shut(id),
             "tab" => Do::Tab(id),
             "shuttab" => Do::ShutTab(id),
+            "tile" => Do::Tile(id),
             _ => return None,
         })
     }
@@ -88,28 +92,31 @@ struct Open {
 
 struct Tab {
     id: String,
+    on: bool,
+    /// The shortcut whose page this is.
+    tile: Option<String>,
     win: isize,
     part: IUIAutomationElement,
 }
 
-fn id_of(source: &str) -> String {
+pub fn id_of(source: &str) -> String {
     b64(&sha256(source.to_lowercase().as_bytes())[..9]).replace('+', "-").replace('/', "_")
 }
 
-fn text(p: windows::core::Result<PWSTR>) -> Option<String> {
+pub fn text(p: windows::core::Result<PWSTR>) -> Option<String> {
     let p = p.ok()?;
     let s = unsafe { p.to_string() }.ok();
     unsafe { CoTaskMemFree(Some(p.0 as _)) };
     s.filter(|s| !s.is_empty())
 }
 
-fn item(name: &str) -> Option<IShellItem2> {
+pub fn item(name: &str) -> Option<IShellItem2> {
     unsafe { SHCreateItemFromParsingName(PCWSTR(wide(name).as_ptr()), None).ok() }
 }
 
 const DESCRIPTION: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x0CEF7D53_FA64_11D1_A203_0000F81FEDEE), pid: 3 };
-const TARGET: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xB9B4B3FC_2B51_4A42_B5D8_324146AFCF25), pid: 2 };
-const APP_ID: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 5 };
+pub const TARGET: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xB9B4B3FC_2B51_4A42_B5D8_324146AFCF25), pid: 2 };
+pub const APP_ID: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 5 };
 
 fn windir() -> String {
     std::env::var("SystemRoot").unwrap_or("C:\\Windows".into())
@@ -235,6 +242,33 @@ pub fn front(h: HWND) -> bool {
             std::thread::sleep(Duration::from_millis(50));
         }
         false
+    }
+}
+
+/// Lets Windows open an app or a page. Only called with what came from this PC: a pinned app or a shortcut.
+fn start(what: &str) -> Result<(), &'static str> {
+    if let (true, Some(f)) = (what.starts_with("https://"), crate::test_arg("--opened")) {
+        let _ = std::fs::write(f, what); // tests do not open pages in the user's browser
+        return Ok(());
+    }
+    let file = wide(what);
+    let r = unsafe {
+        SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        ShellExecuteW(None, w!("open"), PCWSTR(file.as_ptr()), None, None, SW_SHOWNORMAL)
+    };
+    if r.0 as isize > 32 { Ok(()) } else { Err("Windows could not start that") }
+}
+
+/// Waits until something looks as wanted.
+fn wait<T>(ms: u64, mut look: impl FnMut() -> Option<T>) -> Option<T> {
+    let end = Instant::now() + Duration::from_millis(ms);
+    loop {
+        let r = look();
+        if r.is_some() || Instant::now() > end {
+            return r;
+        }
+        std::thread::sleep(Duration::from_millis(150));
     }
 }
 
@@ -402,6 +436,7 @@ struct Desk {
     names: HashMap<String, String>,
     apps: Vec<Open>,
     tabs: Vec<Tab>,
+    tiles: Tiles,
     reader: Option<Reader>,
 }
 
@@ -409,11 +444,17 @@ pub fn default_pins() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"))
 }
 
+impl Desk {
+    fn new(pins: Option<PathBuf>, dir: PathBuf) -> Desk {
+        Desk { pins, pinned: (None, vec![]), names: HashMap::new(), apps: vec![], tabs: vec![], tiles: Tiles::new(dir), reader: None }
+    }
+}
+
 pub fn run(app: Arc<App>, pins: Option<PathBuf>, rx: Receiver<Msg>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
-    let mut d = Desk { pins, pinned: (None, vec![]), names: HashMap::new(), apps: vec![], tabs: vec![], reader: None };
+    let mut d = Desk::new(pins, app.dir.clone());
     loop {
         let m = if d.reader.is_some() {
             match rx.recv_timeout(Duration::from_secs(30)) {
@@ -431,8 +472,12 @@ pub fn run(app: Arc<App>, pins: Option<PathBuf>, rx: Receiver<Msg>) {
             None => return,
             Some(Msg::Look(c, has)) => d.send(&c, &has),
             Some(Msg::Icon(c, id)) => {
-                let data = d.apps.iter().find(|a| a.id == id).and_then(|a| audio::picture(&a.source)).map(|b| b64(&b));
-                c.send(&json!({"t": "icon", "id": id, "size": audio::ICON, "data": data}).to_string());
+                let app = d.apps.iter().find(|a| a.id == id).map(|a| a.source.clone());
+                // Tiles show their picture larger.
+                let size = if app.is_some() { audio::ICON } else { 192 };
+                let from = app.or_else(|| d.tiles.list.iter().find(|t| t.id == id)?.sign.clone());
+                let data = from.and_then(|f| audio::picture(&f, size)).map(|b| b64(&b));
+                c.send(&json!({"t": "icon", "id": id, "size": size, "data": data}).to_string());
             }
             Some(Msg::Do(c, what)) => {
                 if let Err(why) = d.act(&what) {
@@ -444,6 +489,12 @@ pub fn run(app: Arc<App>, pins: Option<PathBuf>, rx: Receiver<Msg>) {
             }
         }
     }
+}
+
+const GONE: &str = "That is not open any more";
+
+fn show(h: HWND) -> Result<(), &'static str> {
+    if front(h) { Ok(()) } else { Err("Windows kept another window in front") }
 }
 
 impl Desk {
@@ -472,6 +523,7 @@ impl Desk {
         more.sort_by_key(|a| a.name.to_lowercase());
         apps.extend(more);
 
+        self.tiles.refresh();
         self.tabs.clear();
         let mut browsers = vec![];
         if self.reader.is_none() {
@@ -488,8 +540,9 @@ impl Desk {
                     w.private = private;
                     let mut tabs = vec![];
                     for (id, n, on, part) in list {
-                        tabs.push(json!({"id": id, "title": n.title, "on": on, "sound": n.sound, "asleep": n.asleep, "group": n.group, "pinned": n.pinned}));
-                        self.tabs.push(Tab { id, win: w.h, part });
+                        let tile = tiles::owner(&n.title, &self.tiles.list).map(|t| t.id.clone());
+                        tabs.push(json!({"id": id, "title": n.title, "on": on, "sound": n.sound, "asleep": n.asleep, "group": n.group, "pinned": n.pinned, "tile": tile}));
+                        self.tabs.push(Tab { id, on, tile, win: w.h, part });
                     }
                     if !tabs.is_empty() {
                         browsers.push(json!({"win": w.id(), "app": a.id, "name": a.name, "tabs": tabs}));
@@ -509,7 +562,57 @@ impl Desk {
             })
             .collect();
         self.apps = apps;
-        json!({"t": "desk", "apps": list, "browsers": browsers})
+        let tiles: Vec<_> = self
+            .tiles
+            .list
+            .iter()
+            .map(|t| json!({"id": t.id, "name": t.name, "open": self.window_of(t).is_some() || self.tab_of(t).is_some()}))
+            .collect();
+        json!({"t": "desk", "apps": list, "browsers": browsers, "tiles": tiles})
+    }
+
+    /// The window of a shortcut's app.
+    fn window_of(&self, t: &Tile) -> Option<HWND> {
+        let source = &t.app.as_ref()?.source;
+        Some(self.apps.iter().find(|a| a.source.eq_ignore_ascii_case(source))?.wins.first()?.hwnd())
+    }
+
+    /// The tab that shows a shortcut's page; one that is in view already comes first.
+    fn tab_of(&self, t: &Tile) -> Option<&Tab> {
+        let mine = || self.tabs.iter().filter(|x| x.tile.as_ref() == Some(&t.id));
+        mine().find(|x| x.on).or_else(|| mine().next())
+    }
+
+    /// Goes to a shortcut's app or page where it is open, and opens it where it is not.
+    fn tile(&mut self, id: &str) -> Result<(), &'static str> {
+        self.look();
+        let t = self.tiles.list.iter().find(|t| t.id == id).ok_or("That shortcut is not on the PC any more")?.clone();
+        if let Some(w) = self.window_of(&t) {
+            return show(w);
+        }
+        if let Some(x) = self.tab_of(&t) {
+            return self.choose(x);
+        }
+        if let Some(a) = &t.app {
+            start(&a.start)?;
+            let w = wait(6000, || windows().into_iter().find(|h| source(*h).is_some_and(|s| s.eq_ignore_ascii_case(&a.source))));
+            return w.map_or(Ok(()), show);
+        }
+        let before: Vec<String> = self.tabs.iter().map(|x| x.id.clone()).collect();
+        start(t.url.as_ref().ok_or("That shortcut needs an address with https://")?)?;
+        // The new tab may be in a window behind others.
+        let w = wait(5000, || {
+            self.look();
+            self.tabs.iter().find(|x| !before.contains(&x.id)).map(|x| HWND(x.win as _))
+        });
+        w.map_or(Ok(()), show)
+    }
+
+    fn choose(&self, t: &Tab) -> Result<(), &'static str> {
+        if !self.reader.as_ref().is_some_and(|r| r.select(&t.part)) {
+            return Err(GONE);
+        }
+        show(HWND(t.win as _))
     }
 
     fn send(&mut self, c: &Client, has: &str) {
@@ -527,28 +630,14 @@ impl Desk {
     }
 
     fn act(&mut self, what: &Do) -> Result<(), &'static str> {
-        const GONE: &str = "That is not open any more";
-        const BEHIND: &str = "Windows kept another window in front";
-        let show = |h: HWND| if front(h) { Ok(()) } else { Err(BEHIND) };
         match what {
             Do::App(id) => {
                 let a = self.apps.iter().find(|a| a.id == *id).ok_or(GONE)?;
                 if let Some(w) = a.wins.first() {
                     return show(w.hwnd());
                 }
-                let file = wide(&a.pin.as_ref().ok_or(GONE)?.to_string_lossy());
-                let r = unsafe {
-                    SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
-                    let _ = AllowSetForegroundWindow(ASFW_ANY);
-                    ShellExecuteW(None, w!("open"), PCWSTR(file.as_ptr()), None, None, SW_SHOWNORMAL)
-                };
-                if r.0 as isize <= 32 {
-                    return Err("Windows could not start that app");
-                }
-                let (id, end) = (id.clone(), Instant::now() + Duration::from_secs(5));
-                while Instant::now() < end && !windows().iter().any(|h| source(*h).is_some_and(|s| id_of(&s) == id)) {
-                    std::thread::sleep(Duration::from_millis(150));
-                }
+                start(&a.pin.as_ref().ok_or(GONE)?.to_string_lossy())?;
+                wait(5000, || windows().into_iter().find(|h| source(*h).is_some_and(|s| id_of(&s) == *id)));
                 Ok(())
             }
             Do::Window(id) => show(self.win(id).ok_or(GONE)?),
@@ -565,12 +654,9 @@ impl Desk {
                 Err("It is still open and may be asking something on the PC")
             }
             Do::Tab(id) => {
-                let t = self.tabs.iter().find(|t| t.id == *id).ok_or(GONE)?;
-                if !self.reader.as_ref().is_some_and(|r| r.select(&t.part)) {
-                    return Err(GONE);
-                }
-                show(HWND(t.win as _))
+                self.choose(self.tabs.iter().find(|t| t.id == *id).ok_or(GONE)?)
             }
+            Do::Tile(id) => self.tile(id),
             Do::ShutTab(id) => {
                 let t = self.tabs.iter().find(|t| t.id == *id).ok_or(GONE)?;
                 let done = self.reader.as_ref().is_some_and(|r| r.close(&t.part));
@@ -601,6 +687,7 @@ mod tests {
     fn only_known_wishes() {
         let p = |a: &str, id: &str| Do::parse(&json!({"a": a, "id": id}));
         assert_eq!(p("tab", "2a.1"), Some(Do::Tab("2a.1".into())));
+        assert_eq!(p("tile", "x"), Some(Do::Tile("x".into())));
         assert_eq!(p("run", "calc.exe"), None);
         assert_eq!(p("app", ""), None);
         assert_eq!(p("app", &"x".repeat(200)), None);
@@ -613,7 +700,7 @@ mod tests {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
-        let mut d = Desk { pins: default_pins(), pinned: (None, vec![]), names: HashMap::new(), apps: vec![], tabs: vec![], reader: None };
+        let mut d = Desk::new(default_pins(), PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Red Deck"));
         for _ in 0..5 {
             let t = Instant::now();
             let v = d.look();
@@ -622,7 +709,11 @@ mod tests {
             println!("{} ms: {} apps, {pins} pinned, {wins} windows, {} tabs, {} bytes", t.elapsed().as_millis(), d.apps.len(), d.tabs.len(), v.to_string().len());
         }
         for a in &d.apps {
-            println!("{} | {} | open {} | icon {}", a.name, a.source.rsplit('\\').next().unwrap_or(""), a.wins.len(), audio::picture(&a.source).is_some());
+            println!("{} | {} | open {} | icon {}", a.name, a.source.rsplit('\\').next().unwrap_or(""), a.wins.len(), audio::picture(&a.source, 128).is_some());
+        }
+        for t in &d.tiles.list {
+            let picture = t.sign.as_ref().is_some_and(|s| audio::picture(s, 192).is_some());
+            println!("tile {} | app {} | window {} | tab {} | picture {picture}", t.name, t.app.is_some(), d.window_of(t).is_some(), d.tab_of(t).is_some());
         }
         let mut ids: Vec<_> = d.tabs.iter().map(|t| t.id.clone()).collect();
         ids.sort();

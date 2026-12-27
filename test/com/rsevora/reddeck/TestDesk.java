@@ -74,6 +74,41 @@ public final class TestDesk {
                 t = until(p, 5000, m -> tab(m, title) != null && tab(m, title).getBoolean("on"));
                 TestPhone.check("a tap shows \"" + title + "\" (" + t + " ms)", t >= 0);
             }
+            // Shortcuts: the page that is open is gone to, the others are opened, and only from the PC's own list.
+            JSONArray tiles = now.getJSONArray("tiles");
+            JSONObject first = find(tiles, "name", "First"), second = find(tiles, "name", "Second"), other = find(tiles, "name", "Elsewhere"), bad = find(tiles, "name", "No page");
+            TestPhone.check("the shortcuts are listed, open ones marked", tiles.length() == 4 && first.getBoolean("open") && second.getBoolean("open") && !other.getBoolean("open") && !bad.getBoolean("open"));
+            TestPhone.check("their addresses stay on the PC", !now.toString().contains("example.com") && !now.toString().contains("calc.exe"));
+            TestPhone.check("a tab knows its shortcut", first.getString("id").equals(tab(now, one).optString("tile")));
+            p.link.desk("tile", first.getString("id"));
+            t = until(p, 5000, m -> tab(m, one) != null && tab(m, one).getBoolean("on"));
+            TestPhone.check("a shortcut goes to its open tab (" + t + " ms)", t >= 0 && !Files.exists(Paths.get(a[1])));
+            p.link.icon(first.getString("id"));
+            do i = p.wait("icon", 4000);
+            while (i != null && !i.getString("id").equals(first.getString("id")));
+            TestPhone.check("its picture arrives", i != null && !i.isNull("data") && i.getInt("size") == 192);
+            byte[] px = java.util.Base64.getDecoder().decode(i.getString("data"));
+            int seen = 0;
+            for (int k = 3; k < px.length; k += 4) if (px[k] != 0) seen++;
+            TestPhone.check("a small icon fills it (" + 100 * seen / (192 * 192) + " %)", seen > 192 * 192 / 2);
+            p.link.icon(other.getString("id"));
+            do i = p.wait("icon", 4000);
+            while (i != null && !i.getString("id").equals(other.getString("id")));
+            TestPhone.check("one without a picture says so", i != null && i.isNull("data"));
+            while (p.wait("note", 100) != null) { }
+            for (String no : new String[] {"https://example.com/else", bad.getString("id")}) {
+                p.link.desk("tile", no);
+                n = p.wait("note", 4000);
+                TestPhone.check("not opened: " + (n == null ? "no answer" : n.getString("s")), n != null && !Files.exists(Paths.get(a[1])));
+            }
+            p.link.desk("tile", other.getString("id"));
+            long from = System.currentTimeMillis();
+            while (!Files.exists(Paths.get(a[1])) && System.currentTimeMillis() - from < 5000) Thread.sleep(50);
+            Thread.sleep(100);
+            String opened = Files.exists(Paths.get(a[1])) ? new String(Files.readAllBytes(Paths.get(a[1])), "UTF-8") : "nothing";
+            TestPhone.check("a closed page is opened as written (" + opened + ")", opened.equals("https://example.com/else?a=1&b=2"));
+            Thread.sleep(5500); // it waits for the new tab, which never comes here
+            until(p, 3000, m -> true);
             while (p.wait("desk", 700) != null) { }
             p.link.desk(now.getString("tag"));
             TestPhone.check("nothing is sent while nothing changes", p.wait("desk", 1500) == null);

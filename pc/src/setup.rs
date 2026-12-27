@@ -123,7 +123,7 @@ pub fn install() -> Result<(), String> {
 
 /// Takes everything away that Red Deck put on this PC. Nothing else in its folders is touched.
 pub fn uninstall(quiet: bool) -> Result<(), String> {
-    let ask = w!("Remove Red Deck from this PC?\n\nPaired phones are forgotten and the film pictures it made are deleted. Your films stay.");
+    let ask = w!("Remove Red Deck from this PC?\n\nPaired phones, your shortcuts and the film pictures it made are deleted. Your films stay.");
     if !quiet && unsafe { MessageBoxW(None, ask, w!("Red Deck"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) } != IDYES {
         return Ok(());
     }
@@ -135,8 +135,12 @@ pub fn uninstall(quiet: bool) -> Result<(), String> {
     if system::has_rule() {
         system::remove_rule();
     }
-    let _ = std::fs::remove_dir_all(data.join("pictures"));
-    let _ = std::fs::remove_file(data.join("red-deck.dat"));
+    for d in ["pictures", "shortcuts"] {
+        let _ = std::fs::remove_dir_all(data.join(d));
+    }
+    for f in ["red-deck.dat", "shortcuts.txt"] {
+        let _ = std::fs::remove_file(data.join(f));
+    }
     let _ = std::fs::remove_dir(&data); // only when it is empty
     unsafe {
         let _ = RegDeleteTreeW(HKEY_CURRENT_USER, KEY);

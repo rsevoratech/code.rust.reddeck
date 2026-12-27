@@ -1,10 +1,11 @@
 # Red Deck
 
-An old Android phone as a control deck for a Windows PC. Three screens:
+An old Android phone as a control deck for a Windows PC. Four screens:
 
 - **Playing** - VLC, Spotify, Edge, Chrome and every other player Windows knows.
 - **Apps and tabs** - open windows, apps pinned to the taskbar, and the tabs of Edge and Chrome.
 - **Films** - a folder of films (first D:\Movies, else Videos), with the places where VLC left them.
+- **Shortcuts** - tiles for web pages and apps. A tap goes to the open tab or window, or opens it where there is none.
 
 - `pc/` – the PC program, Rust. Build: `cargo build --release` in `pc`.
 - `phone/` – the phone app, plain Java, Android 9 or newer. Build: `phone/build.ps1`.
@@ -22,15 +23,26 @@ with its settings, its firewall rule and its change to VLC.
   with `phone/build.ps1 -Preview`. `-Only panels` runs one part, `-NoTabs` leaves out Edge.
 - `.tools/` – Java and Google's Android tools, used only by this project. Not in git.
 
+## Shortcuts
+
+"Shortcuts" in the PC program's window opens `%LOCALAPPDATA%\Red Deck\shortcuts.txt`, one tile per line:
+
+    Name | https:// address | words in the tab's title, with commas between them
+
+An installed app with exactly that name is opened instead of the page. A picture for a tile goes into the folder
+`shortcuts` beside the file, named like the tile, such as `YouTube.ico`. Changes show on the phone within seconds.
+An open page is recognised by its tab's title, so a page that does not name its site is opened in a new tab.
+
 ## Security rules
 
 - Every connection is TLS. The phone accepts only the certificate whose fingerprint was in the QR picture.
 - A pairing code works once, for two minutes, and stops after three wrong tries.
 - The PC keeps only a hash of each phone's key, in a file encrypted for this Windows account.
   The phone keeps its key encrypted with a key that stays in Android's key store.
-- `hub.rs` (players), `desk.rs` (apps, windows, tabs) and `films.rs` hold every action a phone may do. Apps, windows,
-  tabs and films are named only by an id from the last list the PC sent. Commands, file names, web addresses and free
-  text are not among them.
+- `hub.rs` (players), `desk.rs` (apps, windows, tabs, shortcuts) and `films.rs` hold every action a phone may do.
+  Apps, windows, tabs, shortcuts and films are named only by an id from the last list the PC sent. Commands, file
+  names, web addresses and free text are not among them.
+- Only the user of the PC writes shortcuts (`tiles.rs`). Only https:// addresses are opened, and the phone never gets them.
 - Private browser windows (InPrivate, Incognito) send neither their tabs nor their title.
 - Without the firewall rule the program listens only on this PC itself (enough for a USB cable).
   "Allow on Wi-Fi" adds a rule for this one program file and devices on the same network.

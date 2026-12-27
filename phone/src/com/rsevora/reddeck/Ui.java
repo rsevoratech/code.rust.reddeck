@@ -130,6 +130,25 @@ final class Ui {
         }
     }
 
+    static int siteColor(String site) {
+        return Color.HSVToColor(new float[] {(site.hashCode() & 0xffff) % 360, .42f, .46f});
+    }
+
+    /** The first letter of a site on a colour of its own, where there is no picture of it. */
+    void letter(TextView t, String site, float radius) {
+        int first = 0;
+        while (first < site.length() && !Character.isLetterOrDigit(site.codePointAt(first))) first++;
+        t.setText(first < site.length() ? site.substring(first, site.offsetByCodePoints(first, 1)).toUpperCase() : "\u00b7");
+        t.setBackground(round(siteColor(site), radius));
+    }
+
+    TextView letter(String site, float size, float radius) {
+        TextView t = text("", size, INK, strong, 1);
+        t.setGravity(Gravity.CENTER);
+        letter(t, site, radius);
+        return t;
+    }
+
     LinearLayout.LayoutParams box(float w, float h) {
         return new LinearLayout.LayoutParams(w > 0 ? dp(w) : (int) w, h > 0 ? dp(h) : (int) h);
     }

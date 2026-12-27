@@ -2,7 +2,7 @@
 use crate::net::{self, App};
 use crate::store::{PAIR_TIME, Pairing};
 use crate::util::wide;
-use crate::{films, setup, system};
+use crate::{films, setup, system, tiles};
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
@@ -38,7 +38,8 @@ const FILMS: usize = 103;
 const BOOT: usize = 104;
 const FORGET: usize = 105;
 pub const QUIT: usize = 106;
-const BUTTONS: [usize; 6] = [PAIR, WIFI, FILMS, BOOT, FORGET, QUIT];
+const TILES: usize = 107;
+const BUTTONS: [usize; 7] = [PAIR, WIFI, FILMS, TILES, BOOT, FORGET, QUIT];
 
 const W: i32 = 400;
 const H: i32 = 664;
@@ -177,6 +178,7 @@ fn label(u: &Ui, id: usize) -> &'static str {
         PAIR => "Pair a phone",
         WIFI => "Allow on Wi-Fi",
         FILMS => "Film folder",
+        TILES => "Shortcuts",
         BOOT if !u.installed => "Install on this PC",
         BOOT if u.boot_on => "Starts with Windows",
         BOOT => "Start with Windows",
@@ -199,7 +201,11 @@ fn update(h: HWND) {
         let phones = !u.app.store.lock().unwrap().phones.is_empty();
         u.buttons
             .iter()
-            .map(|(id, b)| (*b, label(u, *id), (*id != WIFI || !open) && (*id != FORGET || phones)))
+            .map(|(id, b)| {
+                // Beside the QR picture stands only what belongs to pairing.
+                let fits = u.pair_from.is_none() || matches!(*id, PAIR | WIFI | QUIT);
+                (*b, label(u, *id), fits && (*id != WIFI || !open) && (*id != FORGET || phones))
+            })
             .collect::<Vec<_>>()
     }) else {
         return;
@@ -373,6 +379,13 @@ fn click(h: HWND, id: usize) {
                     }
                 });
             }
+        }
+        TILES => {
+            with(|u| {
+                let pad = std::env::var("SystemRoot").unwrap_or("C:\\Windows".into()) + "\\System32\\notepad.exe";
+                let open = tiles::ready_file(&u.app.dir).and_then(|f| std::process::Command::new(pad).arg(f).spawn());
+                u.note = open.err().map(|e| format!("The shortcuts could not be opened: {e}")).unwrap_or_default();
+            });
         }
         BOOT => {
             with(|u| {

@@ -25,6 +25,8 @@ pub struct App {
     pub hub: Sender<Ev>,
     pub films: Sender<films::Msg>,
     pub desk: Sender<desk::Msg>,
+    /// Where the settings are.
+    pub dir: std::path::PathBuf,
     /// Whether VLC plays something now; background work waits meanwhile.
     pub playing: AtomicBool,
     /// The films last listed.

@@ -60,15 +60,16 @@ public final class MainActivity extends Activity {
     private PlayingScreen playing;
     private FilmsScreen films;
     private DeskScreen desk;
+    private TilesScreen tiles;
     private LinearLayout nav, small;
     private ImageView smallPlay;
-    private final ImageView[] tabs = new ImageView[3];
+    private final ImageView[] tabs = new ImageView[SCREENS];
     private Cover smallCover;
     private TextView smallTitle, ways;
     private View waiting;
     private String note;
     private ScanView scan;
-    private static final int PLAYING = 0, DESK = 1, FILMS = 2;
+    private static final int PLAYING = 0, DESK = 1, FILMS = 2, TILES = 3, SCREENS = 4;
     private int screen = PLAYING;
 
     private List<JSONObject> players = new ArrayList<>();
@@ -104,7 +105,7 @@ public final class MainActivity extends Activity {
         @Override
         public void run() {
             if (screen == PLAYING && playing != null) playing.tick(current());
-            if (screen == DESK && link != null && ++looked % 5 == 0) link.desk(desk.tag());
+            if ((screen == DESK || screen == TILES) && link != null && ++looked % 5 == 0) link.desk(desk.tag());
             main.postDelayed(this, 500);
         }
     };
@@ -258,12 +259,15 @@ public final class MainActivity extends Activity {
             case "icon":
                 // The same message for a player and for an app; their ids never meet.
                 icons.put(id, b);
-                if (desk != null) desk.refresh();
+                if (desk != null) {
+                    desk.refresh();
+                    tiles.refresh();
+                }
                 break;
             case "desk":
                 lastDesk = m;
                 if (touching) waits = true;
-                else if (desk != null) desk.set(m);
+                else setDesk();
                 return;
             case "note":
                 toast(m.optString("s"), R.drawable.ic_warn);
@@ -356,11 +360,17 @@ public final class MainActivity extends Activity {
                 if (!waits) return;
                 waits = false;
                 if (films != null && lastFilms != null) films.set(lastFilms);
-                if (desk != null && lastDesk != null) desk.set(lastDesk);
+                setDesk();
                 refresh();
             });
         }
         return r;
+    }
+
+    private void setDesk() {
+        if (desk == null || lastDesk == null) return;
+        desk.set(lastDesk);
+        tiles.set(lastDesk);
     }
 
     // ---- what the screens ask ----
@@ -383,6 +393,11 @@ public final class MainActivity extends Activity {
         Bitmap b = icons.get(id);
         if (b == null && connected && link != null && asked.add("app " + id)) link.icon(id);
         return b;
+    }
+
+    /** Whether the PC sent an icon, or said that there is none. */
+    boolean answered(String id) {
+        return icons.containsKey(id);
     }
 
     void desk(String action, String id) {
@@ -550,8 +565,9 @@ public final class MainActivity extends Activity {
         playing = new PlayingScreen(this, ui, wide);
         films = new FilmsScreen(this, ui, wide);
         desk = new DeskScreen(this, ui, wide);
+        tiles = new TilesScreen(this, ui, wide);
         FrameLayout stage = new FrameLayout(this);
-        for (int i = 0; i < 3; i++) stage.addView(view(i), Ui.fill());
+        for (int i = 0; i < SCREENS; i++) stage.addView(view(i), Ui.fill());
 
         small = ui.row();
         small.setPadding(ui.dp(12), 0, ui.dp(12), 0);
@@ -566,16 +582,16 @@ public final class MainActivity extends Activity {
         FrameLayout.LayoutParams s = new FrameLayout.LayoutParams(-1, ui.dp(Dock.HEIGHT), Gravity.BOTTOM);
         stage.addView(small, ui.margins(s, wide ? 8 : 28, 0, 28, wide ? 16 : 8));
 
-        // Upright the three screens are chosen along the lower edge, sideways along the left one.
+        // Upright the screens are chosen along the lower edge, sideways along the left one.
         nav = wide ? ui.column() : ui.row();
         nav.setGravity(Gravity.CENTER);
-        int[] signs = {R.drawable.ic_wave, R.drawable.ic_apps, R.drawable.ic_film};
-        String[] names = {"Playing", "Apps and tabs", "Films"};
-        for (int i = 0; i < 3; i++) {
+        int[] signs = {R.drawable.ic_wave, R.drawable.ic_apps, R.drawable.ic_film, R.drawable.ic_bolt};
+        String[] names = {"Playing", "Apps and tabs", "Films", "Shortcuts"};
+        for (int i = 0; i < SCREENS; i++) {
             int to = i;
             tabs[i] = ui.button(signs[i], names[i], 48, 26, 0, Ui.INK, v -> go(to));
             tabs[i].setPadding(ui.dp(wide ? 15 : 24), ui.dp(wide ? 17 : 11), ui.dp(wide ? 15 : 24), ui.dp(wide ? 17 : 11));
-            nav.addView(tabs[i], ui.margins(wide ? ui.box(56, 60) : ui.box(74, 48), wide ? 0 : 14, wide ? 8 : 0, wide ? 0 : 14, wide ? 8 : 0));
+            nav.addView(tabs[i], ui.margins(wide ? ui.box(56, 60) : ui.box(74, 48), wide ? 0 : 5, wide ? 6 : 0, wide ? 0 : 5, wide ? 6 : 0));
         }
         LinearLayout all = wide ? ui.row() : ui.column();
         if (wide) {
@@ -588,7 +604,7 @@ public final class MainActivity extends Activity {
         page.addView(all, Ui.fill());
         page.addView(waiting = connecting(), Ui.fill());
         if (lastFilms != null) films.set(lastFilms);
-        if (lastDesk != null) desk.set(lastDesk);
+        setDesk();
         go(screen);
     }
 
@@ -624,7 +640,7 @@ public final class MainActivity extends Activity {
         int from = screen;
         screen = to;
         refresh();
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < SCREENS; i++) {
             Ui.color(tabs[i], i == to ? Ui.INK : 0);
             tabs[i].setImageTintList(ColorStateList.valueOf(i == to ? Ui.ON_LIGHT : Ui.SOFT));
             tabs[i].setSelected(i == to);
@@ -632,7 +648,7 @@ public final class MainActivity extends Activity {
         if (from == to) return;
         if (connected && link != null) {
             if (to == FILMS) link.films(); // where films were left may have changed
-            if (to == DESK) link.desk(desk.tag());
+            if (to == DESK || to == TILES) link.desk(desk.tag());
         }
         View v = view(to);
         v.setAlpha(0);
@@ -642,7 +658,7 @@ public final class MainActivity extends Activity {
     }
 
     private View view(int which) {
-        return which == FILMS ? films.view : which == DESK ? desk.view : playing.view;
+        return which == TILES ? tiles.view : which == FILMS ? films.view : which == DESK ? desk.view : playing.view;
     }
 
     /** Shows everything as the PC said it last. */
@@ -656,7 +672,7 @@ public final class MainActivity extends Activity {
         JSONObject p = current();
         Ui.show(waiting, !connected);
         Ui.show(nav, connected);
-        for (int i = 0; i < 3; i++) Ui.show(view(i), connected && screen == i);
+        for (int i = 0; i < SCREENS; i++) Ui.show(view(i), connected && screen == i);
         backdrop.set(connected ? art(p) : null);
         if (!connected) {
             Ui.show(small, false);
@@ -666,13 +682,13 @@ public final class MainActivity extends Activity {
             return;
         }
         playing.update(players, p);
-        boolean mini = screen == FILMS && p != null && !wide;
+        boolean mini = (screen == FILMS || screen == TILES) && p != null && !wide;
         Ui.show(small, mini);
-        FrameLayout.LayoutParams f = (FrameLayout.LayoutParams) films.view.getLayoutParams();
+        FrameLayout.LayoutParams f = (FrameLayout.LayoutParams) view(screen).getLayoutParams();
         int under = mini ? ui.dp(Dock.HEIGHT + 12) : 0;
         if (f.bottomMargin != under) {
             f.bottomMargin = under;
-            films.view.setLayoutParams(f);
+            view(screen).setLayoutParams(f);
         }
         if (p == null) return;
         smallCover.set(art(p) != null ? art(p) : icon(chosen), null, null);
@@ -720,6 +736,7 @@ public final class MainActivity extends Activity {
         stopScan();
         playing = null;
         desk = null;
+        tiles = null;
         films = null;
         players = new ArrayList<>();
         backdrop.set(null);

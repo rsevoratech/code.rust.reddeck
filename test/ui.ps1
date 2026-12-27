@@ -2,7 +2,7 @@
 # the app under another name (build it first: phone\build.ps1 -Preview) that talks to a test PC program with
 # its own VLC and Edge on a hidden desktop. Everything is removed at the end.
 # All of it takes about four minutes; -Only runs parts of it, each well under one.
-param([string]$Shots = "$PSScriptRoot\shots", [string]$Exe = "$PSScriptRoot\..\pc\target\debug\RedDeck.exe", [switch]$NoTabs, [ValidateSet('drag', 'taps', 'panels', 'swipe', 'apps', 'films', 'turn', 'lost')][string[]]$Only = @('drag', 'taps', 'panels', 'swipe', 'apps', 'films', 'turn', 'lost'))
+param([string]$Shots = "$PSScriptRoot\shots", [string]$Exe = "$PSScriptRoot\..\pc\target\debug\RedDeck.exe", [switch]$NoTabs, [ValidateSet('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'films', 'turn', 'lost')][string[]]$Only = @('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'films', 'turn', 'lost'))
 $ErrorActionPreference = 'Stop'; . "$PSScriptRoot\hidden.ps1"
 $root = Split-Path $PSScriptRoot; $adb = "$root\.tools\sdk\platform-tools\adb.exe"; $app = 'com.rsevora.reddeck.preview'
 $tmp = Join-Path $env:TEMP "red-deck-ui-$PID"; New-Item -ItemType Directory "$tmp\films", "$tmp\pins", $Shots -Force | Out-Null
@@ -47,7 +47,10 @@ try {
     $mine += [Hidden]::Start("`"$env:ProgramFiles\VideoLAN\VLC\vlc.exe`" -I dummy --dummy-quiet --no-one-instance --ignore-config --extraintf http --http-host 127.0.0.1 --http-port 48815 --http-password test-only --aout directsound --loop `"$tmp\films\Other.Film.2021.2160p.mkv`"")
     $mine += (Start-Process -PassThru -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSScriptRoot\player.ps1`"", "`"$tmp\silence.wav`"", '-Seconds', '240', '-Paused').Id
     if (-not $NoTabs) { [void][Hidden]::Start("`"$edge`" --user-data-dir=`"$tmp\edge`" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-gpu --mute-audio `"$tmp\one.html`" `"$tmp\two.html`"") }
-    $run = "`"$Exe`" --port 48811 --dir `"$tmp\data`" --vlcrc `"$tmp\vlcrc`" --films `"$tmp\films`" --pins `"$tmp\pins`""
+    New-Item -ItemType Directory "$tmp\data\shortcuts" | Out-Null; $wide = 'https://example.com/else?a=1&b=2'
+    "Second | https://example.com/second | Second page`nElsewhere | $wide`nNotes | https://example.com/n`nMail | https://example.com/m`nMaps | https://example.com/p" | Out-File -Encoding utf8 "$tmp\data\shortcuts.txt"
+    Add-Type -AssemblyName System.Drawing; $s = [IO.File]::Create("$tmp\data\shortcuts\Second.ico"); [Drawing.SystemIcons]::Shield.Save($s); $s.Close()
+    $run = "`"$Exe`" --port 48811 --dir `"$tmp\data`" --vlcrc `"$tmp\vlcrc`" --films `"$tmp\films`" --pins `"$tmp\pins`" --opened `"$tmp\opened.txt`""
     $deck = [Hidden]::Start("$run --pair-file `"$tmp\qr.txt`"")
     [void](Until 10000 { Test-Path "$tmp\qr.txt" })
     # --- the phone side
@@ -63,7 +66,7 @@ try {
     Check 'scanning leads to the deck' (Until 15000 { (Find 'Apps and tabs') -ne $null })
     # The film that plays is VLC's; choose it by its icon.
     Hold
-    [void](Tap 'VLC'); Start-Sleep 1; Shot 'playing'
+    [void](Until 15000 { Tap 'VLC' }); Start-Sleep 1; Shot 'playing' # something of the user's may tick just now
     Check 'the film has its clean name' ((Find 'Other Film') -ne $null)
 
     # --- dragging
@@ -126,6 +129,14 @@ try {
         Check 'the cross of a tab closes that tab only' ((Find 'First page*') -eq $null -and (Find 'Second page*') -ne $null)
     }
 
+    }
+    # --- shortcuts
+    if ($Only -contains 'tiles') {
+    [void](Tap 'Shortcuts'); Start-Sleep 3; Shot 'tiles'
+    Check 'a shortcut opens its page' ((Tap 'Elsewhere') -and (Until 4000 { (Get-Content "$tmp\opened.txt" -ErrorAction SilentlyContinue) -eq $wide }))
+    if (-not $NoTabs) { Start-Sleep 5; Check 'one that is open is marked' (Until 15000 { (Find 'Second, open') -ne $null }); Shot 'tiles-open' }
+    Adb shell settings put system user_rotation 1; Start-Sleep 2; Shot 'wide-tiles'; Check 'turning keeps the shortcuts' ((Find 'Elsewhere') -ne $null)
+    Adb shell settings put system user_rotation 0; Start-Sleep 2; Shell input keyevent KEYCODE_BACK; Start-Sleep 1; Check 'Back leads to what plays' ((Find 'Position') -ne $null)
     }
     # --- films
     if ($Only -contains 'films') {

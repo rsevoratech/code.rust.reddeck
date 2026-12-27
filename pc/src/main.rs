@@ -9,6 +9,7 @@ mod net;
 mod setup;
 mod store;
 mod system;
+mod tiles;
 mod ui;
 mod util;
 mod vlc;
@@ -98,6 +99,7 @@ fn main() {
         hub: tx,
         films: films_tx,
         desk: desk_tx,
+        dir: dir.clone(),
         playing: AtomicBool::new(false),
         shelf: Mutex::new(vec![]),
         port,

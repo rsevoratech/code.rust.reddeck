@@ -1,7 +1,7 @@
 package com.rsevora.reddeck;
 
 import android.content.res.ColorStateList;
-import android.graphics.Color;
+import android.graphics.Bitmap;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -36,7 +36,7 @@ final class DeskScreen {
     private final class Cell {
         final FrameLayout view = new FrameLayout(app);
         final LinearLayout head = ui.row(), tab = ui.row();
-        final ImageView icon = new ImageView(app), sound = new ImageView(app);
+        final ImageView icon = new ImageView(app), sound = new ImageView(app), logo = new ImageView(app);
         final TextView count = ui.text("", 17, Ui.INK, ui.strong, 1), letter = ui.text("", 16, Ui.INK, ui.strong, 1);
         final TextView title = ui.text("", 15, Ui.INK, ui.medium, 1), under = ui.text("", 12, Ui.SOFT, ui.normal, 1);
         JSONObject is;
@@ -49,6 +49,7 @@ final class DeskScreen {
             FrameLayout sign = new FrameLayout(app);
             letter.setGravity(Gravity.CENTER);
             sign.addView(letter, Ui.fill());
+            sign.addView(logo, Ui.fill());
             sound.setImageResource(R.drawable.ic_wave);
             sound.setImageTintList(ColorStateList.valueOf(Ui.ON_LIGHT));
             sound.setBackground(ui.round(Ui.RED, 12));
@@ -87,15 +88,17 @@ final class DeskScreen {
             // One end of most titles names the site, usually the shorter one; its tabs share a letter and colour.
             int a1 = name.indexOf(" - "), a2 = name.lastIndexOf(" - ");
             String site = a1 < 0 ? name : a1 < name.length() - a2 - 3 ? name.substring(0, a1) : name.substring(a2 + 3);
-            int first = 0;
-            while (first < site.length() && !Character.isLetterOrDigit(site.codePointAt(first))) first++;
-            letter.setText(first < site.length() ? site.substring(first, site.offsetByCodePoints(first, 1)).toUpperCase() : "\u00b7");
-            letter.setBackground(ui.round(Color.HSVToColor(new float[] {(site.hashCode() & 0xffff) % 360, .42f, .46f}), 12));
-            Ui.show(letter, !plays);
+            ui.letter(letter, site, 12);
+            // The page of a shortcut has the shortcut's picture.
+            Bitmap b = o.isNull("tile") ? null : app.appIcon(o.optString("tile"));
+            logo.setImageBitmap(b);
+            Ui.show(logo, b != null && !plays);
+            Ui.show(letter, b == null && !plays);
             Ui.show(sound, plays);
             float a = asleep && !on ? .6f : 1;
             title.setAlpha(a);
             letter.setAlpha(a);
+            logo.setAlpha(a);
         }
     }
 
