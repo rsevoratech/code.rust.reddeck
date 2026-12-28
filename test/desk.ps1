@@ -18,7 +18,7 @@ try {
     [void][Hidden]::Start("`"$edge`" --user-data-dir=`"$tmp\edge`" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-gpu --mute-audio `"$tmp\one.html`" `"$tmp\two.html`"")
     $deck = [Hidden]::Start("`"$Exe`" --port 48821 --dir `"$tmp\data`" --vlcrc `"$tmp\vlcrc`" --films `"$tmp\films`" --pins `"$tmp\pins`" --opened `"$tmp\opened.txt`" --pair-file `"$tmp\qr.txt`"")
     for ($i = 0; $i -lt 50 -and -not (Test-Path "$tmp\qr.txt"); $i++) { Start-Sleep -Milliseconds 200 }; Start-Sleep 1
-    & "$jdk\bin\java.exe" -Xmx64m "-Djdk.tls.client.protocols=TLSv1.2" -cp "$tmp;$root\.tools\dl\json-test.jar" com.rsevora.reddeck.TestDesk "$tmp\qr.txt" "$tmp\opened.txt"
+    & "$jdk\bin\java.exe" -Xmx64m "-Djdk.tls.client.protocols=TLSv1.2" -cp "$tmp;$root\.tools\dl\json-test.jar" com.rsevora.reddeck.TestDesk "$tmp\qr.txt" "$tmp\opened.txt" "$tmp"
     $d = Get-Process -Id $deck; "PC program: {0:n1} MB, {1:n0} ms of processor time" -f ($d.PrivateMemorySize64 / 1MB), $d.TotalProcessorTime.TotalMilliseconds
 } finally {
     if ($deck) { Stop-Process -Id $deck -Force -ErrorAction SilentlyContinue }

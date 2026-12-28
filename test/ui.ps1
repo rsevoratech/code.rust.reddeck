@@ -125,7 +125,9 @@ try {
         Check 'its cross closes the window' ((Tap 'Close window') -and (Until 6000 { -not (Get-CimInstance Win32_Process -Filter "Name='notepad.exe' and ParentProcessId=$deck") }))
     }
     if (-not $NoTabs) {
-        $f = Find 'First page*'; Shell input tap 948 $f.Y; Start-Sleep 2
+        '<title>First page, newer - Test site</title>one' | Out-File -Encoding ascii "$tmp\one.html"; $f = Find 'First page*'; Shell input tap 816 $f.Y
+        Check 'a tab is refreshed' (Until 8000 { (Find 'First page, newer*') -ne $null }); Shot 'tabs-new'
+        $f = Find 'First page*'; Shell input tap 930 $f.Y; Start-Sleep 2
         Check 'the cross of a tab closes that tab only' ((Find 'First page*') -eq $null -and (Find 'Second page*') -ne $null)
     }
 

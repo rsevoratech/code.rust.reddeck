@@ -44,6 +44,8 @@ pub enum Do {
     Shut(String),
     Tab(String),
     ShutTab(String),
+    /// Load a tab's page again. The tab in view stays in view.
+    Reload(String),
     /// Go to one of the user's shortcuts, or open it.
     Tile(String),
 }
@@ -57,6 +59,7 @@ impl Do {
             "shut" => Do::Shut(id),
             "tab" => Do::Tab(id),
             "shuttab" => Do::ShutTab(id),
+            "reload" => Do::Reload(id),
             "tile" => Do::Tile(id),
             _ => return None,
         })
@@ -615,6 +618,21 @@ impl Desk {
         show(HWND(t.win as _))
     }
 
+    fn reload(&self, t: &Tab) -> Result<(), &'static str> {
+        const REFRESH: isize = 3 << 16; // what the refresh key of a keyboard sends; it is for the tab in view
+        let h = HWND(t.win as _);
+        let r = self.reader.as_ref().ok_or(GONE)?;
+        let before = self.tabs.iter().find(|x| x.win == t.win && x.on && x.id != t.id);
+        if before.is_some() && !r.select(&t.part) {
+            return Err(GONE);
+        }
+        let sent = unsafe { SendMessageTimeoutW(h, WM_APPCOMMAND, WPARAM(t.win as usize), LPARAM(REFRESH), SMTO_ABORTIFHUNG, 1500, None) };
+        if let Some(b) = before {
+            r.select(&b.part);
+        }
+        if sent.0 != 0 { Ok(()) } else { Err("The browser did not refresh that tab") }
+    }
+
     fn send(&mut self, c: &Client, has: &str) {
         let mut v = self.look();
         let tag = b64(&sha256(v.to_string().as_bytes())[..9]);
@@ -657,6 +675,10 @@ impl Desk {
                 self.choose(self.tabs.iter().find(|t| t.id == *id).ok_or(GONE)?)
             }
             Do::Tile(id) => self.tile(id),
+            Do::Reload(id) => {
+                self.look(); // which tab is in view may have changed since
+                self.reload(self.tabs.iter().find(|t| t.id == *id).ok_or(GONE)?)
+            }
             Do::ShutTab(id) => {
                 let t = self.tabs.iter().find(|t| t.id == *id).ok_or(GONE)?;
                 let done = self.reader.as_ref().is_some_and(|r| r.close(&t.part));
@@ -688,6 +710,7 @@ mod tests {
         let p = |a: &str, id: &str| Do::parse(&json!({"a": a, "id": id}));
         assert_eq!(p("tab", "2a.1"), Some(Do::Tab("2a.1".into())));
         assert_eq!(p("tile", "x"), Some(Do::Tile("x".into())));
+        assert_eq!(p("reload", "x"), Some(Do::Reload("x".into())));
         assert_eq!(p("run", "calc.exe"), None);
         assert_eq!(p("app", ""), None);
         assert_eq!(p("app", &"x".repeat(200)), None);

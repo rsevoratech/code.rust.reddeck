@@ -112,8 +112,24 @@ public final class TestDesk {
             while (p.wait("desk", 700) != null) { }
             p.link.desk(now.getString("tag"));
             TestPhone.check("nothing is sent while nothing changes", p.wait("desk", 1500) == null);
-            p.link.desk("shuttab", tab(now, one).getString("id"));
-            t = until(p, 5000, m -> tab(m, one) == null && tab(m, two) != null);
+            // Refreshing: the pages are given another title, which shows only once they are loaded again.
+            String one2 = "First page, newer - Test site", two2 = "Second page, newer - Test site";
+            Files.write(Paths.get(a[2], "one.html"), ("<title>" + one2 + "</title>one").getBytes("UTF-8"));
+            Files.write(Paths.get(a[2], "two.html"), ("<title>" + two2 + "</title>two").getBytes("UTF-8"));
+            Thread.sleep(500);
+            until(p, 3000, m -> true);
+            TestPhone.check("nothing is loaded again by itself", tab(now, one) != null && tab(now, two) != null);
+            p.link.desk("reload", tab(now, one).getString("id"));
+            t = until(p, 6000, m -> tab(m, one2) != null);
+            TestPhone.check("the tab in view is refreshed (" + t + " ms)", t >= 0 && tab(now, two) != null);
+            p.link.desk("reload", tab(now, two).getString("id"));
+            t = until(p, 6000, m -> tab(m, two2) != null);
+            TestPhone.check("one behind it is refreshed and stays behind (" + t + " ms)", t >= 0 && tab(now, one2).getBoolean("on") && !tab(now, two2).getBoolean("on"));
+            while (p.wait("note", 100) != null) { }
+            p.link.desk("reload", "1.2.3");
+            TestPhone.check("only a tab from the list is refreshed", p.wait("note", 4000) != null);
+            p.link.desk("shuttab", tab(now, one2).getString("id"));
+            t = until(p, 5000, m -> tab(m, one2) == null && tab(m, two2) != null);
             TestPhone.check("the cross closes a tab (" + t + " ms)", t >= 0);
         }
         p.link.stop();

@@ -62,7 +62,8 @@ final class DeskScreen {
             words.addView(title);
             words.addView(under, ui.margins(ui.box(-1, -2), 0, 3, 0, 0));
             tab.addView(words, ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 12, 0, 4, 0));
-            tab.addView(ui.button(R.drawable.ic_close, "Close tab", 48, 20, 0, Ui.SOFT, v -> close(is)), ui.box(48, 48));
+            tab.addView(ui.button(R.drawable.ic_refresh, "Refresh tab", 44, 20, 0, Ui.SOFT, v -> again(v, is)), ui.box(44, 44));
+            tab.addView(ui.button(R.drawable.ic_close, "Close tab", 44, 20, 0, Ui.SOFT, v -> close(is)), ui.box(44, 44));
             view.addView(tab, ui.margins(new FrameLayout.LayoutParams(-1, ui.dp(60)), 0, 2, 0, 2));
         }
 
@@ -85,6 +86,7 @@ final class DeskScreen {
             title.setText(name.isEmpty() ? "New tab" : name);
             under.setText(group);
             Ui.show(under, !group.isEmpty());
+            title.setMaxLines(group.isEmpty() ? 2 : 1);
             // One end of most titles names the site, usually the shorter one; its tabs share a letter and colour.
             int a1 = name.indexOf(" - "), a2 = name.lastIndexOf(" - ");
             String site = a1 < 0 ? name : a1 < name.length() - a2 - 3 ? name.substring(0, a1) : name.substring(a2 + 3);
@@ -253,6 +255,12 @@ final class DeskScreen {
         }
         rows.notifyDataSetChanged();
         app.desk("tab", t.optString("id"));
+    }
+
+    private void again(View button, JSONObject t) {
+        button.setRotation(0);
+        button.animate().rotation(360).setDuration(600);
+        app.desk("reload", t.optString("id"));
     }
 
     private void close(JSONObject t) {

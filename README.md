@@ -3,7 +3,7 @@
 An old Android phone as a control deck for a Windows PC. Four screens:
 
 - **Playing** - VLC, Spotify, Edge, Chrome and every other player Windows knows.
-- **Apps and tabs** - open windows, apps pinned to the taskbar, and the tabs of Edge and Chrome.
+- **Apps and tabs** - open windows, apps pinned to the taskbar, and the tabs of Edge and Chrome, to show, refresh or close.
 - **Films** - a folder of films (first D:\Movies, else Videos), with the places where VLC left them.
 - **Shortcuts** - tiles for web pages and apps. A tap goes to the open tab or window, or opens it where there is none.
 
