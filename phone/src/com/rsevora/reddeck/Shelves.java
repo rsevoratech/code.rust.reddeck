@@ -33,24 +33,29 @@ final class Shelves {
 
     /** The list comes with the newest first. */
     Shelves(JSONArray list) {
-        List<JSONObject> fresh = new ArrayList<>(), begun = new ArrayList<>();
+        List<JSONObject> fresh = new ArrayList<>(), begun = new ArrayList<>(), coming = new ArrayList<>();
         Map<String, List<JSONObject>> series = new LinkedHashMap<>();
         for (int i = 0; list != null && i < list.length(); i++) {
             JSONObject f = list.optJSONObject(i);
             all.add(f);
-            if (fresh.size() < 10) fresh.add(f);
             if (f.optLong("at") > 0) begun.add(f);
+            if (f.optBoolean("part")) {
+                coming.add(f); // not a film to choose from yet
+                continue;
+            }
+            if (fresh.size() < 10) fresh.add(f);
             series.computeIfAbsent(series(f.optString("title")).toLowerCase(), k -> new ArrayList<>()).add(f);
         }
         begun.sort(Comparator.comparingInt(f -> f.optInt("last")));
-        first = !begun.isEmpty() ? begun.get(0) : fresh.isEmpty() ? null : fresh.get(0);
+        first = !begun.isEmpty() ? begun.get(0) : !fresh.isEmpty() ? fresh.get(0) : coming.isEmpty() ? null : coming.get(0);
         if (begun.size() > 1) rows.add(new Shelf("Continue watching", begun.subList(1, begun.size()), true));
-        if (all.size() > 6) rows.add(new Shelf("Recently added", fresh, false));
+        if (all.size() > 6 && !fresh.isEmpty()) rows.add(new Shelf("Recently added", fresh, false));
         for (List<JSONObject> s : series.values()) {
             if (s.size() < 2) continue;
             s.sort(Comparator.comparingInt(f -> f.optInt("year")));
             rows.add(new Shelf(series(s.get(0).optString("title")), s, false));
         }
+        if (!coming.isEmpty()) rows.add(new Shelf("Still downloading", coming, false));
         all.sort(Comparator.comparing(f -> f.optString("title"), String.CASE_INSENSITIVE_ORDER));
     }
 

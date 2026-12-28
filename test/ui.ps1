@@ -1,11 +1,13 @@
 # Uses the app on a connected phone like a hand would: taps, drags, swipes, turning. It installs a copy of
 # the app under another name (build it first: phone\build.ps1 -Preview) that talks to a test PC program with
 # its own VLC and Edge on a hidden desktop. Everything is removed at the end.
-# All of it takes about four minutes; -Only runs parts of it, each well under one.
-param([string]$Shots = "$PSScriptRoot\shots", [string]$Exe = "$PSScriptRoot\..\pc\target\debug\RedDeck.exe", [switch]$NoTabs, [ValidateSet('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'remote', 'films', 'turn', 'lost')][string[]]$Only = @('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'remote', 'films', 'turn', 'lost'))
+# The test copy says itself what stands where (onphone\preview\Probe.java), so nothing waits longer than it has to.
+# -Only runs parts of it. -Pictures also keeps pictures of the screens in test\shots, which takes longer.
+param([switch]$Pictures, [string]$Exe = "$PSScriptRoot\..\pc\target\debug\RedDeck.exe", [switch]$NoTabs, [ValidateSet('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'remote', 'films', 'turn', 'lost')][string[]]$Only = @('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'remote', 'films', 'turn', 'lost'))
 $ErrorActionPreference = 'Stop'; . "$PSScriptRoot\hidden.ps1"
 $root = Split-Path $PSScriptRoot; $adb = "$root\.tools\sdk\platform-tools\adb.exe"; $app = 'com.rsevora.reddeck.preview'
-$tmp = Join-Path $env:TEMP "red-deck-ui-$PID"; New-Item -ItemType Directory "$tmp\films", "$tmp\pins", $Shots -Force | Out-Null
+$tmp = Join-Path $env:TEMP "red-deck-ui-$PID"; New-Item -ItemType Directory "$tmp\films", "$tmp\pins" -Force | Out-Null
+$Shots = if ($Pictures) { "$PSScriptRoot\shots" } else { $tmp }; New-Item -ItemType Directory $Shots -Force | Out-Null
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 $mine = @(); $deck = 0; $bad = 0; $watch = [Diagnostics.Stopwatch]::StartNew()
 $auth = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes(':test-only')) }
@@ -14,32 +16,49 @@ $auth = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]:
 function Adb { $ErrorActionPreference = "SilentlyContinue"; & $adb @args 2>$null }
 function Check($what, $ok) { if (-not $ok) { $script:bad++ }; '{0} {1}' -f $(if ($ok) { 'ok   ' } else { 'WRONG' }), $what }
 function Vlc { Invoke-RestMethod -Headers $auth -Uri 'http://127.0.0.1:48815/requests/status.json' -TimeoutSec 3 }
-# The screen can only be read while no time is ticking on it.
-function Hold { if ((Vlc).state -eq 'playing') { [void](Invoke-RestMethod -Headers $auth -Uri 'http://127.0.0.1:48815/requests/status.json?command=pl_pause') }; Start-Sleep -Milliseconds 1300 }
-function Until($ms, $test) { $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.ElapsedMilliseconds -lt $ms) { if (& $test) { return $true }; Start-Sleep -Milliseconds 150 }; $false }
-# A panel of the app has a window of its own, so the app is asked for, and that no system panel lies over it.
-function InFront { $w = (Adb shell dumpsys window) -match 'mCurrentFocus|mFocusedApp'; [bool]($w -match "mFocusedApp.*$([regex]::Escape($app))/") -and -not ($w -match 'mCurrentFocus.*(StatusBar|NotificationShade|Keyguard)') }
-function Shell { if (-not (InFront)) { throw 'the test app is not in front; stopped so nothing else is touched' }; Adb shell @args | Out-Null }
-function Shot($name) { if (InFront) { Adb shell screencap -p /data/local/tmp/rd-ui.png; Adb pull /data/local/tmp/rd-ui.png "$Shots\$name.png" 2>$null | Out-Null } }
-function Look { for ($i = 0; $i -lt 2; $i++) { $x = (Adb exec-out uiautomator dump /dev/tty) -join ''; if ($x -match '(<hierarchy.*</hierarchy>)') { return [xml]$Matches[1] } }; $null }
-# The middle and size of the part with this name or text.
-function Find($name) {
-    $x = Look; if (-not $x) { return $null }
-    $n = $x.SelectNodes('//node') | Where-Object { $_.package -eq $app -and ($_.'content-desc' -like $name -or $_.text -like $name) } | Select-Object -First 1
-    if (-not $n) { return $null }
-    $b = [regex]::Matches($n.bounds, '\d+') | ForEach-Object { [int]$_.Value }
-    [pscustomobject]@{ L = $b[0]; T = $b[1]; R = $b[2]; B = $b[3]; X = [int](($b[0] + $b[2]) / 2); Y = [int](($b[1] + $b[3]) / 2); W = $b[2] - $b[0]; Text = $n.text; Name = $n.'content-desc' }
+function Until($ms, $test) { $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.ElapsedMilliseconds -lt $ms) { if (& $test) { return $true }; Start-Sleep -Milliseconds 60 }; $false }
+function Hold { if ((Vlc).state -eq 'playing') { [void](Invoke-RestMethod -Headers $auth -Uri 'http://127.0.0.1:48815/requests/status.json?command=pl_pause'); [void](Until 2500 { (Vlc).state -eq 'paused' }); Start-Sleep -Milliseconds 300 } }
+# What the test copy shows: its size, then each part with its place. Nothing while its window is not the one in front.
+function Screen {
+    $c = New-Object Net.Sockets.TcpClient
+    try { $c.Connect('127.0.0.1', 48816); $c.ReceiveTimeout = 4000; $lines = (New-Object IO.StreamReader($c.GetStream(), [Text.Encoding]::UTF8)).ReadToEnd().Split("`n") } catch { return $null } finally { $c.Dispose() }
+    if ($lines[0] -notlike 'front*') { return $null }
+    $size = $lines[0].Split("`t"); $script:lies = [int]$size[1] -gt [int]$size[2]; $lines
 }
-function Tap($name) { $f = Find $name; if (-not $f) { return $false }; Shell input tap $f.X $f.Y; $true }
+function InFront { $null -ne (Screen) }
+function Shell { if (-not (Until 1500 { InFront })) { throw 'the test app is not in front; stopped so nothing else is touched' }; Adb shell @args | Out-Null }
+function Shot($name) { if ($Pictures -and (InFront)) { Start-Sleep -Milliseconds 400; Adb shell screencap -p /data/local/tmp/rd-ui.png; Adb pull /data/local/tmp/rd-ui.png "$Shots\$name.png" | Out-Null } }
+# The middle and size of the part with this name or text, as it is now.
+function Find($name) {
+    foreach ($l in @(Screen | Select-Object -Skip 1)) {
+        $p = $l.Split("`t"); if ($p.Count -lt 6 -or -not ($p[4] -like $name -or $p[5] -like $name)) { continue }
+        $b = [int[]]$p[0..3]
+        return [pscustomobject]@{ L = $b[0]; T = $b[1]; R = $b[2]; B = $b[3]; X = [int](($b[0] + $b[2]) / 2); Y = [int](($b[1] + $b[3]) / 2); W = $b[2] - $b[0]; Text = $p[5]; Name = $p[4] }
+    }
+}
+# The same, waiting until it is there and no longer moves.
+function See($name, $ms = 4000) {
+    $t = [Diagnostics.Stopwatch]::StartNew(); $was = ''
+    while ($t.ElapsedMilliseconds -lt $ms) { $f = Find $name; $is = if ($f) { "$($f.L) $($f.T) $($f.R) $($f.B)" } else { '' }; if ($is -and $is -eq $was) { return $f }; $was = $is; Start-Sleep -Milliseconds 50 }
+}
+function Gone($name, $ms = 4000) { Until $ms { (InFront) -and -not (Find $name) } }
+function Tap($name, $ms = 4000) { $f = See $name $ms; if (-not $f) { return $false }; Shell input tap $f.X $f.Y; $true }
 function Drag($x1, $y1, $x2, $y2, $ms) { Shell input swipe ([int]$x1) ([int]$y1) ([int]$x2) ([int]$y2) $ms }
+function Turn($sideways) { Adb shell settings put system user_rotation ([int]$sideways); if (-not (Until 5000 { (InFront) -and $script:lies -eq [bool]$sideways })) { throw 'the phone does not turn' }
+    # The phone takes no touch until its turning picture is done.
+    $script:was = ''; $script:same = 0; [void](Until 4000 { $is = (Screen) -join '|'; if ($is -and $is -eq $script:was) { $script:same++ } else { $script:same = 0 }; $script:was = $is; Start-Sleep -Milliseconds 100; $script:same -ge 5 }) }
 
 $auto = (Adb shell settings get system accelerometer_rotation).Trim(); $turn = (Adb shell settings get system user_rotation).Trim()
 try {
+    # Installing takes a while, so it goes on beside the rest.
+    $install = Start-Process -PassThru -WindowStyle Hidden $adb -ArgumentList "install -r `"$root\phone\out\preview\RedDeck.apk`""; [void]$install.Handle
     # --- the PC side
     $h = New-Object byte[] 44; [Text.Encoding]::ASCII.GetBytes('RIFF').CopyTo($h, 0); [BitConverter]::GetBytes([int]32000036).CopyTo($h, 4); [Text.Encoding]::ASCII.GetBytes('WAVEfmt ').CopyTo($h, 8)
     [BitConverter]::GetBytes([int]16).CopyTo($h, 16); $h[20] = 1; $h[22] = 1; [BitConverter]::GetBytes([int]8000).CopyTo($h, 24); [BitConverter]::GetBytes([int]8000).CopyTo($h, 28); $h[32] = 1; $h[34] = 8
     [Text.Encoding]::ASCII.GetBytes('data').CopyTo($h, 36); [BitConverter]::GetBytes([int]32000000).CopyTo($h, 40); $q = New-Object byte[] 1000000; for ($i = 0; $i -lt 1000000; $i++) { $q[$i] = 128 }
     foreach ($f in "$tmp\films\Test.Film.2020.1080p.mkv", "$tmp\films\Other.Film.2021.2160p.mkv") { $s = [IO.File]::Open($f, 'Create'); $s.Write($h, 0, 44); for ($i = 0; $i -lt 32; $i++) { $s.Write($q, 0, 1000000) }; $s.Close() }
+    # A download that is not finished: full size, nothing in it yet.
+    $half = "$tmp\films\Half.Film.2022.1080p.mkv"; $s = [IO.File]::Open($half, 'Create'); $s.Write($h, 0, 44); $s.SetLength(40000000); $s.Close(); (Get-Item $half).LastWriteTime = (Get-Date).AddMinutes(-5)
     $n = 960000; $w = [IO.File]::Open("$tmp\silence.wav", 'Create'); [BitConverter]::GetBytes([int]($n + 36)).CopyTo($h, 4); [BitConverter]::GetBytes([int]$n).CopyTo($h, 40); $w.Write($h, 0, 44); $w.Write($q, 0, $n); $w.Close()
     "extraintf=http`nhttp-host=127.0.0.1`nhttp-port=48815`nhttp-password=test-only`n" | Out-File -Encoding ascii "$tmp\vlcrc"
     $l = (New-Object -ComObject WScript.Shell).CreateShortcut("$tmp\pins\Test pad.lnk"); $l.TargetPath = "$env:SystemRoot\System32\notepad.exe"; $l.Save()
@@ -54,41 +73,38 @@ try {
     $deck = [Hidden]::Start("$run --pair-file `"$tmp\qr.txt`"")
     [void](Until 10000 { Test-Path "$tmp\qr.txt" })
     # --- the phone side
-    Adb reverse tcp:48812 tcp:48812 | Out-Null
-    Adb install -r "$root\phone\out\preview\RedDeck.apk" | Out-Null; Adb shell pm grant $app android.permission.CAMERA
-    Adb shell settings put system accelerometer_rotation 0; Adb shell settings put system user_rotation 0
-    $qr = (Get-Content "$tmp\qr.txt" -Raw).Trim()
-    Adb shell "am start -W -n $app/com.rsevora.reddeck.MainActivity --es qr '$qr'" | Out-Null
+    Adb reverse tcp:48812 tcp:48812 | Out-Null; Adb forward tcp:48816 localabstract:com.rsevora.reddeck.preview | Out-Null
+    if (-not $install.WaitForExit(60000) -or $install.ExitCode) { throw 'the test copy cannot be installed' }
+    Adb shell "pm grant $app android.permission.CAMERA; settings put system accelerometer_rotation 0; settings put system user_rotation 0"
+    $qr = (Get-Content "$tmp\qr.txt" -Raw).Trim(); $slow = if ($Pictures) { '--ez slow true' }
+    Adb shell "am start -W -n $app/com.rsevora.reddeck.MainActivity --es qr '$qr' $slow" | Out-Null
 
     Shot 'start'
-    Check 'the start screen offers to scan' (Tap 'Scan the code')
-    Start-Sleep -Milliseconds 1500; Shot 'scan-looking'; Start-Sleep -Milliseconds 3300; Shot 'scan-seen'
-    Check 'scanning leads to the deck' (Until 15000 { (Find 'Apps and tabs') -ne $null })
+    Check 'the start screen offers to scan' (Tap 'Scan the code' 8000)
+    if ($Pictures) { Start-Sleep -Milliseconds 1500; Shot 'scan-looking'; Start-Sleep -Milliseconds 3300; Shot 'scan-seen' }
+    Check 'scanning leads to the deck' ((See 'Apps and tabs' 15000) -ne $null)
+    Check 'it opens with the shortcuts' ((See 'Elsewhere' 6000) -ne $null); [void](Tap 'Playing')
     # The film that plays is VLC's; choose it by its icon.
-    Check 'it opens with the shortcuts' (Until 6000 { (Find 'Elsewhere') -ne $null }); [void](Tap 'Playing')
-    Hold
-    [void](Until 15000 { Tap 'VLC' }); Start-Sleep 1; Shot 'playing' # something of the user's may tick just now
-    Check 'the film has its clean name' ((Find 'Other Film') -ne $null)
+    Hold; [void](Tap 'VLC' 15000); Shot 'playing'
+    Check 'the film has its clean name' ((See 'Other Film') -ne $null)
+    $ready = $watch.Elapsed.TotalSeconds
 
     # --- dragging
     if ($Only -contains 'drag') {
-    $p = Find 'Position'
-    Drag ($p.L + $p.W * .1) $p.Y ($p.L + $p.W * .75) $p.Y 600; Start-Sleep -Milliseconds 700; $v = Vlc
-    Check ("dragging the position to 75 % ({0:p0})" -f $v.position) ([math]::Abs($v.position - .75) -lt .03)
-    Drag ($p.L + 2) $p.Y ($p.L + $p.W * .4) ($p.Y - 500) 600; Start-Sleep -Milliseconds 700; $v = Vlc
-    Check ("a drag from the edge that slips off the line still counts ({0:p0})" -f $v.position) ((InFront) -and [math]::Abs($v.position - .4) -lt .03)
+    function At($part) { $script:v = Vlc; Until 1500 { $script:v = Vlc; [math]::Abs($script:v.position - $part) -lt .03 } }
+    $p = See 'Position'
+    Drag ($p.L + $p.W * .1) $p.Y ($p.L + $p.W * .75) $p.Y 600; $ok = At .75; Check ("dragging the position to 75 % ({0:p0})" -f $v.position) $ok
+    Drag ($p.L + 2) $p.Y ($p.L + $p.W * .4) ($p.Y - 500) 600; $ok = At .4; Check ("a drag from the edge that slips off the line still counts ({0:p0})" -f $v.position) ((InFront) -and $ok)
     Shell input motionevent DOWN ([int]($p.L + $p.W * .4)) $p.Y; Shell input motionevent MOVE ([int]($p.L + $p.W * .6)) $p.Y; Start-Sleep -Milliseconds 400; Shot 'dragging'
     $v = Vlc; Check ("nothing jumps before the finger is up ({0:p0})" -f $v.position) ($v.position -lt .45)
-    Shell input motionevent UP ([int]($p.L + $p.W * .6)) $p.Y; Start-Sleep -Milliseconds 700; $v = Vlc
-    Check ("it jumps when the finger is up ({0:p0})" -f $v.position) ([math]::Abs($v.position - .6) -lt .03)
-    $o = Find 'Volume'; $was = (Vlc).volume; Drag ($o.L + $o.W * .3) $o.Y ($o.L + $o.W * .6) $o.Y 600; Start-Sleep -Milliseconds 600; $v = Vlc; Shot 'loud'
-    Check ("dragging the volume above 100 % ({0} to {1} of 256)" -f $was, $v.volume) ([math]::Abs(($v.volume - $was) / 256 - .6) -lt .08)
-    Shell input tap ([int]($o.L + $o.W * .95)) $o.Y; Start-Sleep -Milliseconds 500; Check 'a touch alone does not change the volume' ((Vlc).volume -eq $v.volume)
-
+    Shell input motionevent UP ([int]($p.L + $p.W * .6)) $p.Y; $ok = At .6; Check ("it jumps when the finger is up ({0:p0})" -f $v.position) $ok
+    $o = See 'Volume'; $was = (Vlc).volume; Drag ($o.L + $o.W * .3) $o.Y ($o.L + $o.W * .6) $o.Y 600; $ok = Until 1500 { $script:v = Vlc; [math]::Abs(($v.volume - $was) / 256 - .6) -lt .08 }; Shot 'loud'
+    Check ("dragging the volume above 100 % ({0} to {1} of 256)" -f $was, $v.volume) $ok
+    Start-Sleep -Milliseconds 300; $v = Vlc; Shell input tap ([int]($o.L + $o.W * .95)) $o.Y; Start-Sleep -Milliseconds 500; Check 'a touch alone does not change the volume' ((Vlc).volume -eq $v.volume)
     }
     # --- taps
     if ($Only -contains 'taps') {
-    $b = Find 'Play'; Shell input tap $b.X $b.Y; Check 'play' (Until 2500 { (Vlc).state -eq 'playing' }); Start-Sleep -Milliseconds 400; Shell input tap $b.X $b.Y; Check 'pause' (Until 2500 { (Vlc).state -eq 'paused' }); Start-Sleep 1
+    $b = See 'Play'; Shell input tap $b.X $b.Y; Check 'play' (Until 2500 { (Vlc).state -eq 'playing' }); [void](See 'Pause'); Shell input tap $b.X $b.Y; Check 'pause' (Until 2500 { (Vlc).state -eq 'paused' }); [void](See 'Play')
     $a = (Vlc).time; Check 'forward 10 seconds' ((Tap 'Forward 10 seconds') -and (Until 2500 { [math]::Abs((Vlc).time - $a - 10) -le 1 }))
     Check 'back 10 seconds' ((Tap 'Back 10 seconds') -and (Until 2500 { [math]::Abs((Vlc).time - $a) -le 1 }))
     Shell input tap 540 540; Check 'a tap on the picture plays' (Until 2500 { (Vlc).state -eq 'playing' }); Hold
@@ -96,101 +112,103 @@ try {
     # --- a panel can be closed in every way one would try
     if ($Only -contains 'panels') {
     # The button on the screen has a name, the heading of the panel a text.
-    function Panel { $f = Find "Audio track"; if ($f -and $f.Text) { $f } }
+    function Panel { $f = See 'Audio track' 1000; if ($f -and $f.Text) { $f } }
     foreach ($way in "a tap beside it", "dragging it down", "Back") {
-        [void](Tap "Audio track"); $script:x = $null; [void](Until 3000 { $script:x = Panel; $script:x -ne $null }); if ($way -eq "a tap beside it") { Shot "panel" }
-        $there = $script:x -ne $null
+        [void](Tap 'Audio track'); $script:x = $null; $there = Until 3000 { $script:x = Panel; $script:x -ne $null }; if ($way -eq "a tap beside it") { Shot "panel" }
         if ($there) { switch ($way) { "a tap beside it" { Shell input tap 540 400 } "dragging it down" { Drag 500 $script:x.Y 500 ($script:x.Y + 500) 300 } "Back" { Shell input keyevent KEYCODE_BACK } } }
-        Start-Sleep -Milliseconds 500; $f = Find "Audio track"; Check "a panel closes with $way" ($there -and $f -and -not $f.Text)
+        Check "a panel closes with $way" ($there -and (Until 3000 { $f = Find 'Audio track'; $f -and -not $f.Text }))
     }
-    Start-Sleep 1; Shell input keyevent KEYCODE_BACK; Start-Sleep -Milliseconds 500; Shot 'back'; Check 'Back leads to the shortcuts' ((InFront) -and (Find 'Elsewhere') -ne $null)
-    Shell input keyevent KEYCODE_BACK; Start-Sleep -Milliseconds 500; Check 'one Back there does not leave the app' (InFront); Start-Sleep 3; [void](Tap 'Playing'); Start-Sleep 1
+    Start-Sleep -Milliseconds 800 # the app takes a Back right after a drag for a slip of the hand
+    Shell input keyevent KEYCODE_BACK; Check 'Back leads to the shortcuts' ((See 'Elsewhere') -ne $null); Shot 'back'
+    Shell input keyevent KEYCODE_BACK; Start-Sleep -Milliseconds 1000; Check 'one Back there does not leave the app' (InFront); Start-Sleep -Milliseconds 1700; [void](Tap 'Playing'); [void](See 'Position')
     }
     # --- swiping the picture
     if ($Only -contains 'swipe') {
     Shell input motionevent DOWN 700 540; Shell input motionevent MOVE 560 545; Shell input motionevent MOVE 420 545; Shot 'swiping'; Shell input motionevent MOVE 690 545; Shell input motionevent UP 690 545
-    Start-Sleep -Milliseconds 500; Check 'a swipe taken back changes nothing' (((Find 'Other Film') -ne $null) -and (Vlc).state -eq 'paused')
-    Drag 850 540 250 545 180; Start-Sleep -Milliseconds 900; Check 'a swipe goes to the next player' ((Find 'Play') -ne $null -and (Find 'Other Film') -eq $null)
-    Drag 250 540 850 545 180; Start-Sleep -Milliseconds 900; Check 'and one back returns' ((Find 'Other Film') -ne $null)
+    Start-Sleep -Milliseconds 600; Check 'a swipe taken back changes nothing' (((See 'Other Film') -ne $null) -and (Vlc).state -eq 'paused')
+    Drag 850 540 250 545 180; Check 'a swipe goes to the next player' ((Gone 'Other Film') -and (See 'Play') -ne $null)
+    Drag 250 540 850 545 180; Check 'and one back returns' ((See 'Other Film') -ne $null)
     $x = (Vlc).volume; Shell input keyevent KEYCODE_VOLUME_DOWN; Check 'the volume key turns the player down' (Until 2500 { (Vlc).volume -lt $x })
-
     }
     # --- apps and tabs
     if ($Only -contains 'apps') {
-    [void](Tap 'Apps and tabs'); Start-Sleep 2; if (-not $NoTabs) { Check 'both tabs are shown' (Until 15000 { (Find 'First page*') -ne $null -and (Find 'Second page*') -ne $null }) }; Shot 'tabs'
+    [void](Tap 'Apps and tabs'); if (-not $NoTabs) { Check 'both tabs are shown' ((See 'First page*' 15000) -ne $null -and (See 'Second page*' 15000) -ne $null) }; Shot 'tabs'
     Check 'a closed app is started' ((Tap 'Test pad') -and (Until 9000 { Get-CimInstance Win32_Process -Filter "Name='notepad.exe' and ParentProcessId=$deck" }))
-    Start-Sleep 2; $t = Find 'Test pad'; Drag $t.X $t.Y $t.X $t.Y 900; Start-Sleep -Milliseconds 700; Shot 'windows'
-    $c = Find 'Close window'; Check 'a long press shows its windows' ($c -ne $null)
+    # Its icon opens the panel only once the phone knows of the window.
+    function Windows { Until 9000 { $t = See 'Test pad' 1000; if ($t) { Drag $t.X $t.Y $t.X $t.Y 900 }; (See 'Close window' 1200) -ne $null } }
+    Check 'a long press shows its windows' (Windows); Shot 'windows'
+    $c = Find 'Close window'
     if ($c) {
-        Drag 540 ($c.Y - 130) 540 ($c.Y + 500) 300; Start-Sleep -Milliseconds 700; Check 'the panel can be dragged away' ((Find 'Close window') -eq $null)
-        $t = Find 'Test pad'; Drag $t.X $t.Y $t.X $t.Y 900; Start-Sleep -Milliseconds 700
-        Check 'its cross closes the window' ((Tap 'Close window') -and (Until 6000 { -not (Get-CimInstance Win32_Process -Filter "Name='notepad.exe' and ParentProcessId=$deck") }))
+        Drag 540 ($c.Y - 130) 540 ($c.Y + 500) 300; Check 'the panel can be dragged away' (Gone 'Close window')
+        Check 'its cross closes the window' ((Windows) -and (Tap 'Close window') -and (Until 6000 { -not (Get-CimInstance Win32_Process -Filter "Name='notepad.exe' and ParentProcessId=$deck") }))
+        if (Find 'Close window') { [void](Gone 'Close window' 3000) }
     }
     if (-not $NoTabs) {
-        '<title>First page, newer - Test site</title>one' | Out-File -Encoding ascii "$tmp\one.html"; $f = Find 'First page*'; Shell input tap 816 $f.Y
-        Check 'a tab is refreshed' (Until 8000 { (Find 'First page, newer*') -ne $null }); Shot 'tabs-new'
-        $f = Find 'First page*'; Shell input tap 930 $f.Y; Start-Sleep 2
-        Check 'the cross of a tab closes that tab only' ((Find 'First page*') -eq $null -and (Find 'Second page*') -ne $null)
+        '<title>First page, newer - Test site</title>one' | Out-File -Encoding ascii "$tmp\one.html"; $f = See 'First page*'; Shell input tap 816 $f.Y
+        Check 'a tab is refreshed' ((See 'First page, newer*' 8000) -ne $null); Shot 'tabs-new'
+        $f = See 'First page*'; Shell input tap 930 $f.Y
+        Check 'the cross of a tab closes that tab only' ((Gone 'First page*' 6000) -and (See 'Second page*') -ne $null)
     }
-
     }
     # --- shortcuts
     if ($Only -contains 'tiles') {
-    [void](Tap 'Shortcuts'); Start-Sleep 3; Shot 'tiles'
+    [void](Tap 'Shortcuts'); Shot 'tiles'
     Check 'a shortcut opens its page' ((Tap 'Elsewhere') -and (Until 4000 { (Get-Content "$tmp\opened.txt" -ErrorAction SilentlyContinue) -eq $wide }))
-    if (-not $NoTabs) { Start-Sleep 5; Check 'one that is open is marked' (Until 15000 { (Find 'Second, open') -ne $null }); Shot 'tiles-open' }
-    Adb shell settings put system user_rotation 1; Start-Sleep 2; Shot 'wide-tiles'; Check 'turning keeps the shortcuts' ((Find 'Elsewhere') -ne $null)
-    Adb shell settings put system user_rotation 0; Start-Sleep 2; [void](Tap 'Playing'); Start-Sleep 1; Check 'what plays is one tap away' ((Find 'Position') -ne $null)
+    if (-not $NoTabs) { Check 'one that is open is marked' ((See 'Second, open' 20000) -ne $null); Shot 'tiles-open' }
+    Turn 1; Check 'turning keeps the shortcuts' ((See 'Elsewhere') -ne $null); Shot 'wide-tiles'
+    Turn 0; [void](Tap 'Playing'); Check 'what plays is one tap away' ((See 'Position') -ne $null)
     }
     # --- the magic remote
     if ($Only -contains 'remote') {
     function Hand { @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue) }
-    [void](Tap 'Shortcuts'); Start-Sleep 3; [void](Tap 'Magic remote'); Start-Sleep 1; Shot 'remote-off'
-    Check 'the remote stays shut until the PC allows it' ((Find 'Pointer pad') -eq $null)
+    # What the PC was told since then: how many steps, how far to the right and down.
+    function Sum($n) { $script:h = @(Hand | Select-Object -Skip $n); $script:x = 0; $script:y = 0; foreach ($s in $script:h) { if ($s -match 'By\((-?\d+), (-?\d+)\)') { $script:x += [int]$Matches[1]; $script:y += [int]$Matches[2] } } }
+    [void](Tap 'Shortcuts'); [void](Tap 'Magic remote'); Start-Sleep -Milliseconds 800; Shot 'remote-off'
+    Check 'the remote stays shut until the PC allows it' ((InFront) -and -not (Find 'Pointer pad'))
     [void][Hidden]::Picture("$Shots\pc-window.png", 108)
-    Check 'then its tile opens it' (Until 9000 { [void](Tap 'Magic remote'); Start-Sleep -Milliseconds 700; (Find 'Pointer pad') -ne $null }); Shot 'remote'
-    $p = Find 'Pointer pad'; $w = Find 'Scroll'
+    Check 'then its tile opens it' (Until 9000 { [void](Tap 'Magic remote' 1000); (See 'Pointer pad' 700) -ne $null }); Shot 'remote'
+    $p = See 'Pointer pad'; $w = See 'Scroll'
     Shell input tap $p.X $p.Y; Check 'a tap clicks' (Until 3000 { @(Hand)[-1] -eq 'Click' })
-    Start-Sleep 1; $n = @(Hand).Count; Drag ($p.X - 200) $p.Y ($p.X + 200) $p.Y 400; Start-Sleep -Milliseconds 500; $x = 0; $y = 0; $h = @(Hand | Select-Object -Skip $n)
-    foreach ($s in $h) { if ($s -match 'By\((-?\d+), (-?\d+)\)') { $x += [int]$Matches[1]; $y += [int]$Matches[2] } }
+    Start-Sleep -Milliseconds 500; $n = @(Hand).Count; Drag ($p.X - 200) $p.Y ($p.X + 200) $p.Y 400; Start-Sleep -Milliseconds 300; Sum $n
     Check "sliding moves the pointer ($x to the right, $y down, $($h.Count) steps) and does not click" ($x -gt 1000 -and [math]::Abs($y) -lt 100 -and $h -notcontains 'Click')
-    Start-Sleep 1; $n = @(Hand).Count; Drag $p.X $p.Y $p.X $p.Y 1500; Start-Sleep -Milliseconds 300; $h = @(Hand | Select-Object -Skip $n); $x = 0; $y = 0; foreach ($s in $h) { if ($s -match 'By\((-?\d+), (-?\d+)\)') { $x += [int]$Matches[1]; $y += [int]$Matches[2] } }; Check "a resting thumb on a phone that lies still moves nothing ($($h.Count) steps, $x to the right, $y down)" ($h.Count -le 3)
-    $n = @(Hand).Count; Drag $w.X ($w.Y + 300) $w.X ($w.Y - 300) 500; Start-Sleep -Milliseconds 500; $h = @(Hand | Select-Object -Skip $n); Check 'the strip scrolls' (@($h -like 'Wheel(-*').Count -gt 5 -and @($h -notlike 'Wheel(-*').Count -eq 0)
+    Start-Sleep -Milliseconds 500; $n = @(Hand).Count; Drag $p.X $p.Y $p.X $p.Y 1500; Start-Sleep -Milliseconds 300; Sum $n
+    Check "a resting thumb on a phone that lies still moves nothing ($($h.Count) steps, $x to the right, $y down)" ($h.Count -le 3)
+    $n = @(Hand).Count; Drag $w.X ($w.Y + 300) $w.X ($w.Y - 300) 500; Start-Sleep -Milliseconds 300; Sum $n; Check 'the strip scrolls' (@($h -like 'Wheel(-*').Count -gt 5 -and @($h -notlike 'Wheel(-*').Count -eq 0)
     Check 'the buttons' ((Tap 'Page back') -and (Until 2000 { @(Hand)[-1] -eq 'Back' }) -and (Tap 'Right click') -and (Until 2000 { @(Hand)[-1] -eq 'Menu' }))
-    $s = (Vlc).state; $b = (Tap 'Play') -or (Tap 'Pause'); $t = Until 3000 { (Vlc).state -ne $s }; Check "play and pause (was $s, is $((Vlc).state), button $(if ($b) { 'found' } else { 'not found' }))" ($b -and $t); Hold
-    Start-Sleep 1; Shell input keyevent KEYCODE_BACK; Start-Sleep 1; Check 'Back leads to the shortcuts' ((Find 'Elsewhere') -ne $null)
-    Adb shell settings put system user_rotation 1; Start-Sleep 2; [void](Tap 'Magic remote'); Start-Sleep 1; Shot 'wide-remote'; Check 'it works sideways' ((Find 'Pointer pad') -ne $null)
-    [void][Hidden]::Picture("$Shots\pc-window-off.png", 108); Check 'switched off on the PC it closes' (Until 5000 { (Find 'Pointer pad') -eq $null })
-    Adb shell settings put system user_rotation 0; Start-Sleep 2; [void](Tap 'Playing'); Start-Sleep 1
+    $s = (Vlc).state; $b = Tap $(if ($s -eq 'playing') { 'Pause' } else { 'Play' }); $t = Until 3000 { (Vlc).state -ne $s }; Check "play and pause (was $s, is $((Vlc).state), button $(if ($b) { 'found' } else { 'not found' }))" ($b -and $t); Hold
+    Start-Sleep -Milliseconds 800; Shell input keyevent KEYCODE_BACK; Check 'Back leads to the shortcuts' ((See 'Elsewhere') -ne $null)
+    Turn 1; [void](Tap 'Magic remote'); Check 'it works sideways' ((See 'Pointer pad') -ne $null); Shot 'wide-remote'
+    [void][Hidden]::Picture("$Shots\pc-window-off.png", 108); Check 'switched off on the PC it closes' (Gone 'Pointer pad' 5000)
+    Turn 0; [void](Tap 'Playing'); [void](See 'Position')
     }
     # --- films
     if ($Only -contains 'films') {
-    [void](Tap 'Films'); Start-Sleep 1; Shot 'films'
-    [void](Tap 'Test Film'); Start-Sleep -Milliseconds 700; Shot 'film'
+    [void](Tap 'Films'); Check 'a film that is still downloading is marked' ((See 'Half Film, still downloading' 8000) -ne $null); Shot 'films'
+    $s = [IO.File]::Open($half, 'Open'); $s.Position = 44; for ($i = 0; $i -lt 40; $i++) { $s.Write($q, 0, 1000000) }; $s.Close()
+    [void](Tap 'Playing'); [void](See 'Position'); [void](Tap 'Films'); Check 'and no longer once it is complete' ((See 'Half Film' 8000) -ne $null -and (Gone '*still downloading*'))
+    [void](Tap 'Test Film'); [void](See 'Play on the PC'); Shot 'film'
     Check 'a film opens its panel and plays' ((Tap 'Play on the PC') -and (Until 5000 { (Vlc).information.category.meta.filename -like 'Test.Film*' }))
-    Hold; Check 'and the deck shows it' ((Find '*Film') -ne $null)
-
+    Hold; Check 'and the deck shows it' ((See '*Film') -ne $null)
     }
     # --- sideways
     if ($Only -contains 'turn') {
-    Adb shell settings put system user_rotation 1; Start-Sleep 2; Shot 'wide-playing'
-    $p = Find 'Position'; Check 'turning keeps the film' ($p -ne $null -and (Find '*Film') -ne $null)
-    if ($p) { Drag ($p.L + $p.W * .1) $p.Y ($p.L + $p.W * .5) $p.Y 500; Start-Sleep -Milliseconds 700; $v = Vlc; Check ("dragging the position sideways ({0:p0})" -f $v.position) ([math]::Abs($v.position - .5) -lt .03) }
-    [void](Tap 'Apps and tabs'); Start-Sleep 1; Shot 'wide-tabs'; [void](Tap 'Films'); Start-Sleep 1; Shot 'wide-films'
-    [void](Tap 'Other Film'); Start-Sleep -Milliseconds 700; Shot 'wide-film'; Shell input keyevent KEYCODE_BACK; Start-Sleep -Milliseconds 400
-    Adb shell settings put system user_rotation 0; Start-Sleep 1; 
+    [void](Tap 'Playing'); Turn 1; $p = See 'Position'; Shot 'wide-playing'; Check 'turning keeps the film' ($p -ne $null -and (See '*Film') -ne $null)
+    if ($p) { Drag ($p.L + $p.W * .1) $p.Y ($p.L + $p.W * .5) $p.Y 500; $ok = Until 1500 { $script:v = Vlc; [math]::Abs($v.position - .5) -lt .03 }; Check ("dragging the position sideways ({0:p0})" -f $v.position) $ok }
+    [void](Tap 'Apps and tabs'); Check 'the apps are there sideways' ((See 'Test pad') -ne $null); Shot 'wide-tabs'; [void](Tap 'Films'); [void](See 'Other Film'); Shot 'wide-films'
+    Check 'and a film opens sideways' ((Tap 'Other Film') -and (See '*on the PC') -ne $null); Shot 'wide-film'; Shell input keyevent KEYCODE_BACK
+    Turn 0
     }
     # --- the PC goes away and comes back
     if ($Only -contains 'lost') {
-    Stop-Process -Id $deck -Force; Start-Sleep 2; Shot 'connecting'
-    $deck = [Hidden]::Start($run); Check 'it connects again by itself' (Until 20000 { (Find 'Apps and tabs') -ne $null })
+    Stop-Process -Id $deck -Force; Check 'the phone notices that the PC is gone' (Gone 'Apps and tabs' 15000); Shot 'connecting'
+    $deck = [Hidden]::Start($run); Check 'it connects again by itself' ((See 'Apps and tabs' 20000) -ne $null)
     }
     $crash = Adb logcat -d -b crash | Select-String $app; Check 'the app never crashed' (-not $crash); if ($crash) { Adb logcat -d -b crash | Select-Object -Last 25 }
 } finally {
-    Adb shell settings put system user_rotation $turn; Adb shell settings put system accelerometer_rotation $auto
-    Adb uninstall $app | Out-Null; Adb reverse --remove tcp:48812; Adb shell rm -f /data/local/tmp/rd-ui.png
+    Adb shell "settings put system user_rotation $turn; settings put system accelerometer_rotation $auto; rm -f /data/local/tmp/rd-ui.png"
+    Adb uninstall $app | Out-Null; Adb reverse --remove tcp:48812; Adb forward --remove tcp:48816
     foreach ($i in $mine + $deck) { if ($i) { Stop-Process -Id $i -Force -ErrorAction SilentlyContinue } }
     Get-CimInstance Win32_Process -Filter "Name='msedge.exe' or Name='notepad.exe' or Name='vlc.exe'" | Where-Object { $_.CommandLine -like "*$tmp*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     for ($i = 0; $i -lt 10 -and (Test-Path $tmp); $i++) { Start-Sleep -Milliseconds 500; Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
 }
-"{0}, {1:n0} seconds" -f $(if ($bad) { "$bad WRONG" } else { 'ALL GOOD' }), $watch.Elapsed.TotalSeconds
+"{0}, {1:n0} seconds, {2:n0} of them to get ready" -f $(if ($bad) { "$bad WRONG" } else { 'ALL GOOD' }), $watch.Elapsed.TotalSeconds, $ready

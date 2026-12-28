@@ -9,13 +9,19 @@ $android = "$tools\sdk\platforms\android-35\android.jar"; $zxing = "$tools\dl\zx
 function Invoke-Step($what, $exe, $list) { & $exe @list; if ($LASTEXITCODE) { throw "$what failed" } }
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory "$out\classes", "$out\dex" | Out-Null
+$manifest = "$here\AndroidManifest.xml"
+if ($Preview) {
+    # The test copy also tells the test what is on the screen.
+    $x = [IO.File]::ReadAllText($manifest).Replace('</application>', '<provider android:name="com.rsevora.reddeck.Probe" android:authorities="com.rsevora.reddeck.preview.probe" android:exported="false" /></application>')
+    $manifest = "$out\AndroidManifest.xml"; [IO.File]::WriteAllText($manifest, $x)
+}
 
 Invoke-Step 'resources' "$bt\aapt2.exe" @('compile', '--dir', "$here\res", '-o', "$out\res.zip")
-Invoke-Step 'package' "$bt\aapt2.exe" @('link', '-o', "$out\base.apk", '-I', $android, '--manifest', "$here\AndroidManifest.xml",
-    '--min-sdk-version', '28', '--target-sdk-version', '35', '--version-code', '9', '--version-name', '0.4',
+Invoke-Step 'package' "$bt\aapt2.exe" @('link', '-o', "$out\base.apk", '-I', $android, '--manifest', $manifest,
+    '--min-sdk-version', '28', '--target-sdk-version', '35', '--version-code', '10', '--version-name', '0.4.1',
     '--rename-manifest-package', $(if ($Preview) { 'com.rsevora.reddeck.preview' } else { 'com.rsevora.reddeck' }), '--proguard', "$out\keep.txt", '-A', "$here\assets", '--java', "$out\gen", "$out\res.zip")
 $src = Get-ChildItem "$here\src", "$out\gen" -Recurse -Filter *.java | ForEach-Object FullName
-if ($Preview) { $src = @($src | Where-Object { $_ -notlike '*\ScanView.java' }) + "$here\..\test\onphone\preview\ScanView.java" }
+if ($Preview) { $src = @($src | Where-Object { $_ -notlike '*\ScanView.java' }) + @(Get-ChildItem "$here\..\test\onphone\preview" -Filter *.java | ForEach-Object FullName) }
 Invoke-Step 'javac' "$jdk\bin\javac.exe" (@('-J-Xmx384m', '-nowarn', '-Xlint:-options', '-source', '11', '-target', '11', '-classpath', "$android;$zxing", '-d', "$out\classes") + $src)
 Invoke-Step 'jar' "$jdk\bin\jar.exe" @('cf', "$out\app.jar", '-C', "$out\classes", '.')
 Invoke-Step 'shrink' "$jdk\bin\java.exe" @('-Xmx512m', '-cp', "$bt\lib\d8.jar", 'com.android.tools.r8.R8', '--release', '--min-api', '28',

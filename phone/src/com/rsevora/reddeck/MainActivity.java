@@ -359,11 +359,20 @@ public final class MainActivity extends Activity {
         return new File(getCacheDir(), "film-" + id.replaceAll("[^A-Za-z0-9_-]", "") + ".jpg");
     }
 
+    /** Films that are still being downloaded. */
+    private final Set<String> coming = new HashSet<>();
+
     /** Forgets the pictures of films that are gone. */
     private void tidy(JSONArray list) {
         if (list == null || list.length() == 0) return;
         Set<String> stay = new HashSet<>();
-        for (int i = 0; i < list.length(); i++) stay.add(file(list.optJSONObject(i).optString("id")).getName());
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject f = list.optJSONObject(i);
+            String id = f.optString("id");
+            stay.add(file(id).getName());
+            if (f.optBoolean("part")) coming.add(id);
+            else if (coming.remove(id)) asked.remove(id); // complete now, so there can be a picture
+        }
         disk.execute(() -> {
             File[] all = getCacheDir().listFiles((d, n) -> n.startsWith("film-") && !stay.contains(n));
             if (all != null) for (File f : all) f.delete();

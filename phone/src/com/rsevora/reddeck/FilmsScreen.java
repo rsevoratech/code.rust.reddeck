@@ -39,7 +39,7 @@ final class FilmsScreen {
         final Cover cover;
         final TextView title;
         final View shade;
-        final ImageView live;
+        final ImageView live, part;
         JSONObject film;
         /** Kept while the card shows this film, so that it is not asked for over and over. */
         private Bitmap picture;
@@ -70,6 +70,12 @@ final class FilmsScreen {
             int p = ui.dp(5);
             live.setPadding(p, p, p, p);
             view.addView(live, ui.margins(new FrameLayout.LayoutParams(ui.dp(26), ui.dp(26), Gravity.TOP | Gravity.END), 0, 8, 8, 0));
+            part = new ImageView(app);
+            part.setImageResource(R.drawable.ic_down);
+            part.setImageTintList(ColorStateList.valueOf(Ui.INK));
+            part.setBackground(ui.round(0xb30d090a, 13));
+            part.setPadding(p, p, p, p);
+            view.addView(part, ui.margins(new FrameLayout.LayoutParams(ui.dp(26), ui.dp(26), Gravity.TOP | Gravity.START), 8, 8, 0, 0));
         }
 
         void set(JSONObject f) {
@@ -85,8 +91,11 @@ final class FilmsScreen {
             cover.plain(Ui.siteColor(name));
             cover.seen(at > 0 && dur > 0 ? (float) at / dur : -1, Ui.RED);
             title.setText(name);
+            boolean coming = f.optBoolean("part");
+            Ui.show(part, coming);
+            cover.setAlpha(coming ? .55f : 1);
             Ui.show(live, app.isPlaying(f.optString("id")));
-            ui.press(view, 0, 16, name, v -> open(film));
+            ui.press(view, 0, 16, coming ? name + ", still downloading" : name, v -> open(film));
         }
     }
 
@@ -261,6 +270,7 @@ final class FilmsScreen {
 
     static String about(JSONObject f, boolean length) {
         List<String> s = new ArrayList<>();
+        if (f.optBoolean("part")) s.add("Still downloading");
         if (!f.isNull("year")) s.add(f.optString("year"));
         if (!f.optString("tag").isEmpty()) s.add(f.optString("tag"));
         if (f.optLong("dur") > 0 && length) s.add(Ui.minutes(f.optLong("dur")));

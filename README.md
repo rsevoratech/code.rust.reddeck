@@ -7,6 +7,7 @@ An old Android phone as a control deck for a Windows PC. Four screens:
 - **Playing** - VLC (up to 200 % loud), Spotify, Edge, Chrome and every other player Windows knows.
 - **Apps and tabs** - open windows, apps pinned to the taskbar, and the tabs of Edge and Chrome, to show, refresh or close.
 - **Films** - a folder of films (first D:\Movies, else Videos), with the places where VLC left them, sorted into shelves.
+  One that is still being downloaded has a shelf of its own until all of it is there; samples are left out.
 
 - `pc/` – the PC program, Rust. Build: `cargo build --release` in `pc`.
 - `phone/` – the phone app, plain Java, Android 9 or newer. Build: `phone/build.ps1`.
@@ -21,7 +22,8 @@ with its settings, its firewall rule and its change to VLC.
 - `test/setup.ps1` – installs, updates and removes a test build, with folders and registry entries of its own.
 - `test/on-phone.ps1` – runs the shrunk app code on a phone with USB debugging on: reading the picture and pairing.
 - `test/ui.ps1` – uses the app on a phone like a hand would: taps, drags, swipes, turning. Build the test copy first
-  with `phone/build.ps1 -Preview`. `-Only panels` runs one part, `-NoTabs` leaves out Edge.
+  with `phone/build.ps1 -Preview`. `-Only panels` runs one part, `-NoTabs` leaves out Edge, `-Pictures` keeps pictures
+  of the screens. All of it takes about two minutes. It can run beside `desk.ps1`, but not beside `run.ps1`.
 - `.tools/` – Java and Google's Android tools, used only by this project. Not in git.
 
 ## Shortcuts

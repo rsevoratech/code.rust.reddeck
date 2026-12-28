@@ -6,6 +6,7 @@ use crate::util::{b64, sha256, wide};
 use crate::vlc;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
+use std::io::{Read, Seek, SeekFrom};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -60,7 +61,7 @@ pub fn scan(root: &Path) -> Vec<Film> {
             }
             let ext = path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
             let Ok(m) = e.metadata() else { continue };
-            if !kind.is_file() || !KINDS.contains(&ext.as_str()) || m.len() < SMALLEST || out.len() >= MOST {
+            if !kind.is_file() || !KINDS.contains(&ext.as_str()) || m.len() < SMALLEST || out.len() >= MOST || sample(&path, m.len()) {
                 continue;
             }
             let (title, year, tag) = name(&path.file_stem().unwrap_or_default().to_string_lossy());
@@ -73,6 +74,41 @@ pub fn scan(root: &Path) -> Vec<Film> {
     }
     out.sort_by_key(|f| std::cmp::Reverse(f.modified));
     out
+}
+
+/// The short piece that comes along with some films.
+fn sample(p: &Path, size: u64) -> bool {
+    let low = |s: Option<&std::ffi::OsStr>| s.unwrap_or_default().to_string_lossy().to_lowercase();
+    let name = low(p.file_stem());
+    let end = name.strip_suffix("sample").is_some_and(|s| s.is_empty() || s.ends_with(['-', '.', '_', ' ']));
+    size < 1 << 30 && (end || name.starts_with("sample-") || low(p.parent().and_then(|d| d.file_name())) == "sample")
+}
+
+/// Whether all of a file is there. A download has its full size from the start, and what is still missing is empty;
+/// a film never has a long empty stretch. A last small gap can be missed, which does no harm.
+fn whole(p: &Path) -> bool {
+    const SPOTS: u64 = 32;
+    let Ok(mut f) = std::fs::File::open(p) else { return false };
+    let size = f.metadata().map_or(0, |m| m.len());
+    let mut b = vec![0; 64 * 1024];
+    for i in 0..SPOTS {
+        // Not in their order, so that a gap is found soon.
+        let at = (i * 13 % SPOTS * 2 + 1) * (size / (SPOTS * 2));
+        if f.seek(SeekFrom::Start(at)).is_err() {
+            return false;
+        }
+        match f.read(&mut b) {
+            Ok(n) if b[..n].iter().any(|x| *x != 0) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Changes when something was written to the file.
+fn stamp(p: &Path) -> (u64, u128) {
+    let Ok(m) = std::fs::metadata(p) else { return (0, 0) };
+    (m.len(), m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos()))
 }
 
 /// "www.site - The.Film.2024.1080p.WEB" becomes ("The Film", 2024, "1080p").
@@ -171,11 +207,23 @@ fn length(p: &Path) -> i64 {
     }
 }
 
+/// What takes a while to find out about a film.
+struct Known {
+    stamp: (u64, u128),
+    /// In milliseconds, 0 when unknown.
+    length: i64,
+    /// It is still being downloaded.
+    part: bool,
+}
+
 struct Shelf {
     app: Arc<App>,
     dir: PathBuf,
-    lengths: HashMap<String, i64>,
-    /// No picture could be made of these; not tried again until the next start.
+    known: HashMap<String, Known>,
+    /// Films that are new or have changed, still to be looked at, and who waits for that.
+    todo: Vec<String>,
+    asking: Vec<Arc<Client>>,
+    /// No picture could be made of these; not tried again until they change.
     without: HashSet<String>,
 }
 
@@ -183,15 +231,16 @@ pub fn run(app: Arc<App>, dir: PathBuf, rx: Receiver<Msg>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
-    let mut s = Shelf { app, dir: dir.join("pictures"), lengths: HashMap::new(), without: HashSet::new() };
+    let mut s = Shelf { app, dir: dir.join("pictures"), known: HashMap::new(), todo: vec![], asking: vec![], without: HashSet::new() };
     let mut later: Vec<(Arc<Client>, String)> = vec![];
     loop {
         // Pictures take seconds each, so everything else goes first.
-        let m = if later.is_empty() {
-            rx.recv().ok()
+        let m = if later.is_empty() && s.todo.is_empty() {
+            let Ok(m) = rx.recv() else { return };
+            Some(m)
         } else {
-            let wait = if later.iter().any(|l| s.may_work(&l.1)) { Duration::ZERO } else { Duration::from_secs(3) };
-            match rx.recv_timeout(wait) {
+            let now = !s.todo.is_empty() || later.iter().any(|l| s.may_work(&l.1));
+            match rx.recv_timeout(if now { Duration::ZERO } else { Duration::from_secs(3) }) {
                 Err(RecvTimeoutError::Disconnected) => return,
                 m => m.ok(),
             }
@@ -209,7 +258,7 @@ pub fn run(app: Arc<App>, dir: PathBuf, rx: Receiver<Msg>) {
                     later.push((c, id));
                 }
             }
-            None if later.is_empty() => return,
+            None if !s.todo.is_empty() => s.look(),
             None => {
                 let here = s.app.clients.lock().unwrap().clone();
                 later.retain(|l| here.iter().any(|c| Arc::ptr_eq(c, &l.0)));
@@ -248,19 +297,36 @@ impl Shelf {
         self.film(id).map(|f| self.dir.join(f.id + ".jpg"))
     }
 
-    fn list(&mut self, c: &Client) {
-        let root = self.app.store.lock().unwrap().films.clone().map(PathBuf::from).or_else(default_folder);
+    fn root(&self) -> Option<PathBuf> {
+        self.app.store.lock().unwrap().films.clone().map(PathBuf::from).or_else(default_folder)
+    }
+
+    fn list(&mut self, c: &Arc<Client>) {
+        let root = self.root();
         let films = root.as_deref().map(scan).unwrap_or_default();
         *self.app.shelf.lock().unwrap() = films.clone();
         self.tidy(&films);
-        self.send_list(c, &films, root.as_deref());
-        // Reading a length can take half a second, so the list does not wait for it.
-        let new: Vec<_> = films.iter().filter(|f| !self.lengths.contains_key(&f.id)).cloned().collect();
-        for f in &new {
-            self.lengths.insert(f.id.clone(), length(&f.path));
+        self.send_list(c, &films);
+        // Looking into a film can take half a second, so the list does not wait for it.
+        self.todo = films.iter().rev().filter(|f| self.known.get(&f.id).is_none_or(|k| k.stamp != stamp(&f.path))).map(|f| f.id.clone()).collect();
+        if !self.todo.is_empty() && !self.asking.iter().any(|a| Arc::ptr_eq(a, c)) {
+            self.asking.push(c.clone());
         }
-        if !new.is_empty() {
-            self.send_list(c, &films, root.as_deref());
+    }
+
+    /// Looks into the next film; after the last one the list goes out again.
+    fn look(&mut self) {
+        if let Some(f) = self.todo.pop().and_then(|id| self.film(&id)) {
+            let k = Known { stamp: stamp(&f.path), length: length(&f.path), part: !whole(&f.path) };
+            self.without.remove(&f.id);
+            self.known.insert(f.id, k);
+        }
+        if self.todo.is_empty() {
+            let films = self.app.shelf.lock().unwrap().clone();
+            let here = self.app.clients.lock().unwrap().clone();
+            for c in std::mem::take(&mut self.asking).iter().filter(|a| here.iter().any(|c| Arc::ptr_eq(c, a))) {
+                self.send_list(c, &films);
+            }
         }
     }
 
@@ -275,20 +341,21 @@ impl Shelf {
         }
     }
 
-    fn send_list(&self, c: &Client, films: &[Film], root: Option<&Path>) {
+    fn send_list(&self, c: &Client, films: &[Film]) {
         let left = left_at();
         let list: Vec<_> = films
             .iter()
             .map(|f| {
                 let file = f.path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-                let dur = self.lengths.get(&f.id).copied().unwrap_or(0);
+                let (dur, part) = self.known.get(&f.id).map_or((0, false), |k| (k.length, k.part));
                 // The end credits count as seen.
                 let place = left.iter().position(|l| l.0 == file && (dur == 0 || l.1 < dur * 95 / 100));
                 let at = place.map_or(0, |i| left[i].1);
-                json!({"id": f.id, "title": f.title, "year": f.year, "tag": f.tag, "dur": dur, "at": at, "last": place})
+                json!({"id": f.id, "title": f.title, "year": f.year, "tag": f.tag, "dur": dur, "at": at, "last": place, "part": part})
             })
             .collect();
-        let folder = root.and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
+        let root = self.root();
+        let folder = root.as_deref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
         c.send(&json!({"t": "films", "list": list, "folder": folder}).to_string());
     }
 
@@ -301,7 +368,7 @@ impl Shelf {
     /// was stopped because the user started a film.
     fn make_picture(&mut self, id: &str) -> bool {
         let (Some(f), Some(to), Some(vlc)) = (self.film(id), self.file(id), vlc::program()) else { return true };
-        if to.exists() || self.without.contains(id) {
+        if to.exists() || self.without.contains(id) || self.known.get(id).is_some_and(|k| k.part) {
             return true;
         }
         let tmp = self.dir.join("new");
@@ -309,7 +376,7 @@ impl Shelf {
         if std::fs::create_dir_all(&tmp).is_err() {
             return true;
         }
-        let from = self.lengths.get(id).filter(|l| **l > 0).map_or(300, |l| l / 5000);
+        let from = self.known.get(id).filter(|k| k.length > 0).map_or(300, |k| k.length / 5000);
         let child = Command::new(vlc)
             .args(["-I", "dummy", "--dummy-quiet", "--ignore-config", "--no-one-instance", "--no-audio", "--aout", "adummy", "--no-spu", "--no-osd"])
             .args(["--avcodec-hw=none", "--avcodec-threads=1", "--avcodec-skiploopfilter=4", "--vout=dummy", "--video-filter=scene"])
@@ -399,6 +466,29 @@ mod tests {
         let r = recent(ini);
         assert_eq!(r, [("a b.mkv".to_string(), 125000), ("c, d.mkv".to_string(), 9000)]);
         assert!(recent("").is_empty());
+    }
+    #[test]
+    fn a_download_is_told_from_a_film() {
+        let p = std::env::temp_dir().join(format!("red-deck-whole-{}.mkv", std::process::id()));
+        let mut b = vec![7u8; 40 << 20];
+        std::fs::write(&p, &b).unwrap();
+        let all = whole(&p);
+        b[..200_000].fill(0); // some leave room at the start
+        std::fs::write(&p, &b).unwrap();
+        let room = whole(&p);
+        let before = stamp(&p);
+        b[20 << 20..24 << 20].fill(0);
+        std::fs::write(&p, &b).unwrap();
+        let gap = whole(&p);
+        let after = stamp(&p);
+        std::fs::remove_file(&p).unwrap();
+        assert!(all && room && !gap && !whole(&p) && before != after);
+    }
+    #[test]
+    fn samples_are_left_out() {
+        let s = |p: &str| sample(Path::new(p), 400 << 20);
+        assert!(s("D:/M/Rush/Sample.mkv") && s("D:/M/Sample/rush-kc.mkv") && s("D:/M/rush-sample.mkv"));
+        assert!(!s("D:/M/Sampled (2004).mkv") && !s("D:/M/Free Resample.mkv") && !sample(Path::new("D:/M/Sample.mkv"), 3 << 30));
     }
     #[test]
     fn scan_finds_only_real_films() {

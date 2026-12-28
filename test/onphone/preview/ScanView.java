@@ -8,7 +8,8 @@ import android.os.SystemClock;
 import android.view.View;
 
 /** Takes the camera's place in the test copy of the app: a painted desk with a painted code on it.
- *  First the code is away, then it is seen, then read; the text comes with the start of the app. */
+ *  First the code is away, then it is seen, then read; the text comes with the start of the app. With "slow" there
+ *  is time to look at each step. */
 final class ScanView extends View {
     interface Found {
         boolean text(String s);
@@ -19,11 +20,13 @@ final class ScanView extends View {
     private final Found found;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final long from = SystemClock.uptimeMillis();
+    private final int pace;
     private boolean closed;
 
     ScanView(Context c, Found f) {
         super(c);
         found = f;
+        pace = ((Activity) c).getIntent().getBooleanExtra("slow", false) ? 10 : 1;
         postDelayed(this::look, 100);
     }
 
@@ -33,14 +36,14 @@ final class ScanView extends View {
         QrText.Look l = new QrText.Look();
         l.bright = 90;
         float s = size(), x = left(), y = top();
-        if (t > 4000) {
+        if (t > 400 * pace) {
             l.corners.add(new float[] {x + s * .14f, y + s * .14f});
             l.corners.add(new float[] {x + s * .86f, y + s * .14f});
             l.corners.add(new float[] {x + s * .14f, y + s * .86f});
         }
         found.seen(l);
         String text = ((Activity) getContext()).getIntent().getStringExtra("qr");
-        if (t > 9000 && text != null && found.text(text)) return;
+        if (t > 900 * pace && text != null && found.text(text)) return;
         invalidate();
         postDelayed(this::look, 100);
     }
@@ -54,7 +57,7 @@ final class ScanView extends View {
         c.drawColor(0xff3b4652);
         p.setColor(0xff22282f);
         c.drawRect(getWidth() * .08f, getHeight() * .2f, getWidth() * .95f, getHeight() * .7f, p);
-        if (SystemClock.uptimeMillis() - from < 3500) return;
+        if (SystemClock.uptimeMillis() - from < 350 * pace) return;
         float s = size(), u = s / 29, x = left(), y = top();
         p.setColor(0xffffffff);
         c.drawRect(x - 2 * u, y - 2 * u, x + s + 2 * u, y + s + 2 * u, p);

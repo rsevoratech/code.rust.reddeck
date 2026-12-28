@@ -18,6 +18,12 @@ final class TestShelves {
         TestPhone.check("shelves: " + s.rows.get(0).name + ", " + s.rows.get(1).name, s.rows.size() == 2 && s.rows.get(0).begun && s.rows.get(0).films.size() == 1
                 && s.rows.get(1).name.equals("Rocky") && s.rows.get(1).films.get(0).getInt("year") == 1976);
         TestPhone.check("all by name", s.all.get(0).getString("title").equals("beta") && s.all.size() == 4);
+        a.put(film("Alpha", 2026, 0, null).put("part", true)).put(film("Rocky III", 1982, 0, null).put("part", true));
+        s = new Shelves(a);
+        Shelves.Shelf last = s.rows.get(s.rows.size() - 1);
+        TestPhone.check("what is still downloading has a shelf of its own", last.name.equals("Still downloading") && last.films.size() == 2 && s.rows.get(1).films.size() == 2 && s.all.size() == 6);
+        s = new Shelves(new JSONArray().put(film("Alpha", 2026, 0, null).put("part", true)).put(film("Beta", 2020, 0, null)));
+        TestPhone.check("and is not the large one on top", s.first.getString("title").equals("Beta"));
         TestPhone.check("nothing at all is no error", new Shelves(null).first == null);
     }
 }
