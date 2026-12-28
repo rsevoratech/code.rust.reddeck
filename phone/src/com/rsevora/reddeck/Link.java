@@ -188,6 +188,11 @@ final class Link {
         act("{\"t\":\"hand\",\"a\":\"wheel\",\"y\":" + n + "}");
     }
 
+    /** Locks the PC, as Windows and L would. */
+    void lock() {
+        act("{\"t\":\"lock\"}");
+    }
+
     /** One of the remote's fixed actions. */
     void hand(String action) {
         act("{\"t\":\"hand\",\"a\":\"" + action + "\"}");

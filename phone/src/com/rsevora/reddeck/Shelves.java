@@ -28,12 +28,16 @@ final class Shelves {
     /** The large one on top: where one was last, else the newest. */
     JSONObject first;
     final List<Shelf> rows = new ArrayList<>();
+    /** Films that belong together, each group in the order they came out. */
+    final List<Shelf> groups = new ArrayList<>();
+    /** Not all there yet. */
+    final List<JSONObject> coming = new ArrayList<>();
     /** All of them by name. */
     final List<JSONObject> all = new ArrayList<>();
 
     /** The list comes with the newest first. */
     Shelves(JSONArray list) {
-        List<JSONObject> fresh = new ArrayList<>(), begun = new ArrayList<>(), coming = new ArrayList<>();
+        List<JSONObject> fresh = new ArrayList<>(), begun = new ArrayList<>();
         Map<String, List<JSONObject>> series = new LinkedHashMap<>();
         for (int i = 0; list != null && i < list.length(); i++) {
             JSONObject f = list.optJSONObject(i);
@@ -53,9 +57,8 @@ final class Shelves {
         for (List<JSONObject> s : series.values()) {
             if (s.size() < 2) continue;
             s.sort(Comparator.comparingInt(f -> f.optInt("year")));
-            rows.add(new Shelf(series(s.get(0).optString("title")), s, false));
+            groups.add(new Shelf(series(s.get(0).optString("title")), s, false));
         }
-        if (!coming.isEmpty()) rows.add(new Shelf("Still downloading", coming, false));
         all.sort(Comparator.comparing(f -> f.optString("title"), String.CASE_INSENSITIVE_ORDER));
     }
 

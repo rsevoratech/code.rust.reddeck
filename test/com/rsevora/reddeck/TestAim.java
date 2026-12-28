@@ -17,6 +17,14 @@ final class TestAim {
         dir("sideways the other way, tip raised", Aim.turn(new float[] {0, 1, 0}, flat, 3), 0, -1);
         dir("on its edge nothing jumps", Aim.turn(new float[] {0, 5, 0}, edge, 0), 0, 0);
         TestPhone.check("trembling is held back, quick goes further", Aim.gain(.018f) == 0 && Aim.gain(.021f) < .03f && Aim.gain(.1f) < Aim.gain(.6f) && Aim.gain(9) < 1.4f);
+        TestPhone.check("fingers twice as far apart zoom five steps, a trembling one none", Aim.zoom(300, 610, 0) == 5 && Aim.zoom(600, 295, 0) == -5 && Aim.zoom(300, 330, 0) == 0);
+        int steps = 0, turns = 0;
+        for (int i = 0; i < 40; i++) { // held right where a step falls
+            int n = Aim.zoom(300, i % 2 == 0 ? 344 : 347, steps);
+            steps += n;
+            if (n != 0) turns++;
+        }
+        TestPhone.check("a zoom held still does not flutter", steps == 1 && turns == 1);
     }
 
     private static void dir(String what, float[] is, float x, float y) {

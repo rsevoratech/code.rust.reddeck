@@ -1,4 +1,5 @@
-//! The two things that touch Windows settings: the firewall rule, only after a click, and starting with Windows.
+//! The two things that touch Windows settings: the firewall rule, only after a click, and starting with Windows. And
+//! locking the PC; there is no way to unlock it from here.
 use crate::util::wide;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -99,6 +100,15 @@ pub fn start_with_windows(file: Option<&Path>) {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Red Deck"));
         }
     }
+}
+
+/// The same as Windows and L. What plays goes on, and can still be controlled.
+pub fn lock() -> bool {
+    if let Some(f) = crate::test_arg("--hand") {
+        use std::io::Write;
+        return std::fs::OpenOptions::new().create(true).append(true).open(f).and_then(|mut f| writeln!(f, "Lock")).is_ok();
+    }
+    unsafe { windows::Win32::System::Shutdown::LockWorkStation() }.is_ok()
 }
 
 /// Lets the user choose a folder.

@@ -37,8 +37,9 @@ final class Fade extends View {
 
     @Override
     protected void onSizeChanged(int w, int h, int ow, int oh) {
-        int[] c = {wide ? 0xff000000 : 0x66000000, 0xff000000, 0xff000000, 0};
-        down.setShader(new LinearGradient(0, 0, 0, h, c, new float[] {0, .25f, wide ? .6f : .42f, 1}, Shader.TileMode.CLAMP));
+        // Upright the words stand on its lower part, and the clock on the upper edge.
+        int[] c = wide ? new int[] {0xff000000, 0xff000000, 0} : new int[] {0x8c000000, 0xff000000, 0xff000000, 0x2e000000, 0};
+        down.setShader(new LinearGradient(0, 0, 0, h, c, wide ? new float[] {0, .6f, 1} : new float[] {0, .2f, .42f, .76f, 1}, Shader.TileMode.CLAMP));
         side.setShader(new LinearGradient(0, 0, w, 0, new int[] {0, 0xff000000}, new float[] {0, .55f}, Shader.TileMode.CLAMP));
     }
 
@@ -50,7 +51,8 @@ final class Fade extends View {
         } else {
             float s = Math.max(w / picture.getWidth(), h / picture.getHeight());
             m.setScale(s, s);
-            m.postTranslate((w - picture.getWidth() * s) / 2, (h - picture.getHeight() * s) / 2);
+            float[] eye = Eye.of(picture);
+            m.postTranslate(Eye.shift(w, picture.getWidth() * s, eye[0], wide ? .6f : .5f), Eye.shift(h, picture.getHeight() * s, eye[1], wide ? .45f : .36f));
             c.drawBitmap(picture, m, p);
         }
         c.drawRect(0, 0, w, h, down);

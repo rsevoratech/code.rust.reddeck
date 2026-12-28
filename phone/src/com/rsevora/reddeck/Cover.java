@@ -23,6 +23,7 @@ final class Cover extends View {
     private float seen = -1;
     private int bar = Ui.RED, ground;
     private float line = -1;
+    private boolean bare;
 
     /** whole: show all of the picture, floating; otherwise fill the view. */
     Cover(Context c, float radius, boolean whole) {
@@ -36,6 +37,13 @@ final class Cover extends View {
         picture = b;
         this.icon = icon;
         this.sign = sign;
+        invalidate();
+    }
+
+    /** Shows nothing, but can still be touched. */
+    void bare(boolean on) {
+        if (bare == on) return;
+        bare = on;
         invalidate();
     }
 
@@ -62,7 +70,7 @@ final class Cover extends View {
     @Override
     protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight();
-        if (w == 0 || h == 0) return;
+        if (w == 0 || h == 0 || bare) return;
         if (line >= 0) {
             p.setColor(0x40ffffff);
             c.drawRoundRect(0, 0, w, h, h, h, p);
@@ -83,7 +91,8 @@ final class Cover extends View {
         if (picture != null) {
             float s = Math.max(r.width() / picture.getWidth(), r.height() / picture.getHeight());
             m.setScale(s, s);
-            m.postTranslate(r.centerX() - picture.getWidth() * s / 2, r.centerY() - picture.getHeight() * s / 2);
+            float[] eye = Eye.of(picture);
+            m.postTranslate(r.left + Eye.shift(r.width(), picture.getWidth() * s, eye[0], .5f), r.top + Eye.shift(r.height(), picture.getHeight() * s, eye[1], .42f));
             BitmapShader b = new BitmapShader(picture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
             b.setLocalMatrix(m);
             p.setColor(0xffffffff); // how solid the last colour was would count too

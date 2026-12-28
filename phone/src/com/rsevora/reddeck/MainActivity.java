@@ -134,11 +134,14 @@ public final class MainActivity extends Activity {
         backdrop = new Backdrop(this);
         root.addView(backdrop, Ui.fill());
         page = new FrameLayout(this);
+        page.setClipChildren(false);
+        page.setClipToPadding(false);
         root.addView(page, Ui.fill());
         bars();
         // The ground reaches behind the system's bars, the content does not.
         page.setOnApplyWindowInsetsListener((v, i) -> {
             v.setPadding(i.getSystemWindowInsetLeft(), i.getSystemWindowInsetTop(), i.getSystemWindowInsetRight(), i.getSystemWindowInsetBottom());
+            main.post(this::refresh); // the large pictures reach up behind the clock
             return i;
         });
         setContentView(root);
@@ -207,7 +210,7 @@ public final class MainActivity extends Activity {
                 String t = m.optString("t");
                 byte[] data = m.isNull("data") ? null : bytes(m.optString("data"));
                 if (data != null && t.equals("icon")) b = icon(data, m.optInt("size"));
-                else if (data != null) b = t.equals("pic") ? trim(picture(data, true)) : picture(data, false);
+                else if (data != null) b = picture(data, t.equals("pic"));
                 if (b != null && t.equals("pic")) keep(m.optString("id"), data);
                 Bitmap picture = b;
                 ui(() -> take(m, picture));
@@ -320,27 +323,9 @@ public final class MainActivity extends Activity {
         o.inSampleSize = 1;
         o.inPreferredConfig = film ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888; // films are many
         while (Math.max(o.outWidth, o.outHeight) / o.inSampleSize > 1400) o.inSampleSize *= 2;
-        return BitmapFactory.decodeByteArray(b, 0, b.length, o);
-    }
-
-    /** Cuts off the black bars above and below, or beside, a film picture. */
-    private static Bitmap trim(Bitmap b) {
-        if (b == null) return null;
-        int w = b.getWidth(), h = b.getHeight(), t = 0, l = 0;
-        while (t < h * .22f && dark(b, t, true) && dark(b, h - 1 - t, true)) t++;
-        while (l < w * .3f && dark(b, l, false) && dark(b, w - 1 - l, false)) l++;
-        if (t > 0) t += 2; // the edge itself is half black
-        if (l > 0) l += 2;
-        return t + l == 0 ? b : Bitmap.createBitmap(b, l, t, w - 2 * l, h - 2 * t);
-    }
-
-    private static boolean dark(Bitmap b, int at, boolean row) {
-        int n = row ? b.getWidth() : b.getHeight();
-        for (int i = 0; i < n; i += 8) {
-            int c = row ? b.getPixel(i, at) : b.getPixel(at, i);
-            if ((c >> 16 & 255) + (c >> 8 & 255) + (c & 255) > 60) return false;
-        }
-        return true;
+        Bitmap p = BitmapFactory.decodeByteArray(b, 0, b.length, o);
+        if (film && p != null) Eye.keep(p, Eye.read(b));
+        return p;
     }
 
     private static Bitmap icon(byte[] b, int size) {
@@ -454,6 +439,12 @@ public final class MainActivity extends Activity {
         if (link != null) link.wheel(n);
     }
 
+    void lock() {
+        if (link == null) return;
+        link.lock();
+        toast("Locking the PC", R.drawable.ic_lock);
+    }
+
     void hand(String action) {
         if (link != null) link.hand(action);
     }
@@ -472,7 +463,7 @@ public final class MainActivity extends Activity {
             disk.execute(() -> {
                 Bitmap k = null;
                 try {
-                    if (file(id).exists()) k = trim(picture(Files.readAllBytes(file(id).toPath()), true));
+                    if (file(id).exists()) k = picture(Files.readAllBytes(file(id).toPath()), true);
                 } catch (IOException e) {
                     // Asked from the PC instead.
                 }
@@ -623,6 +614,7 @@ public final class MainActivity extends Activity {
         if (remote != null) remote.shown(false);
         remote = new RemoteScreen(this, ui, wide);
         FrameLayout stage = new FrameLayout(this);
+        stage.setClipChildren(false);
         for (int i = 0; i <= REMOTE; i++) stage.addView(view(i), Ui.fill());
 
         small = ui.row();
@@ -650,6 +642,7 @@ public final class MainActivity extends Activity {
             nav.addView(tabs[i], ui.margins(wide ? ui.box(56, 60) : ui.box(74, 48), wide ? 0 : 5, wide ? 6 : 0, wide ? 0 : 5, wide ? 6 : 0));
         }
         LinearLayout all = wide ? ui.row() : ui.column();
+        all.setClipChildren(false);
         if (wide) {
             all.addView(nav, ui.box(84, -1));
             all.addView(stage, new LinearLayout.LayoutParams(0, -1, 1));
@@ -746,13 +739,23 @@ public final class MainActivity extends Activity {
         boolean mini = (screen == FILMS || screen == TILES) && p != null && !wide;
         Ui.show(small, mini);
         FrameLayout.LayoutParams f = (FrameLayout.LayoutParams) view(screen).getLayoutParams();
-        int under = mini ? ui.dp(Dock.HEIGHT + 12) : 0;
-        if (f.bottomMargin != under) {
+        int under = mini ? ui.dp(Dock.HEIGHT + 12) : 0, clock = wide ? 0 : page.getPaddingTop(), above = screen == FILMS ? -clock : 0;
+        playing.above(clock);
+        films.above(clock);
+        if (f.bottomMargin != under || f.topMargin != above) {
             f.bottomMargin = under;
+            f.topMargin = above;
             view(screen).setLayoutParams(f);
         }
         if (p == null) return;
-        smallCover.set(art(p) != null ? art(p) : icon(chosen), null, null);
+        // A film's picture is shown as wide as it is.
+        Bitmap b = art(p);
+        int across = ui.dp(b != null && b.getWidth() > b.getHeight() * 1.3f ? 80 : 48);
+        if (smallCover.getLayoutParams().width != across) {
+            smallCover.getLayoutParams().width = across;
+            smallCover.requestLayout();
+        }
+        smallCover.set(b != null ? b : icon(chosen), null, null);
         smallTitle.setText(p.optString("title").isEmpty() ? p.optString("name") : p.optString("title"));
         smallPlay.setImageResource(p.optBoolean("on") ? R.drawable.ic_pause : R.drawable.ic_play);
         smallPlay.setContentDescription(p.optBoolean("on") ? "Pause" : "Play");

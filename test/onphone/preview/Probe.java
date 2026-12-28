@@ -10,11 +10,16 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inspector.WindowInspector;
 import android.widget.TextView;
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -29,25 +34,70 @@ public final class Probe extends ContentProvider {
 
     @Override
     public boolean onCreate() {
-        Thread t = new Thread(this::serve);
-        t.setDaemon(true);
-        t.start();
+        for (boolean pinch : new boolean[] {false, true}) {
+            Thread t = new Thread(() -> serve(pinch));
+            t.setDaemon(true);
+            t.start();
+        }
         return true;
     }
 
-    private void serve() {
-        try (LocalServerSocket s = new LocalServerSocket("com.rsevora.reddeck.preview")) {
+    private void serve(boolean pinch) {
+        try (LocalServerSocket s = new LocalServerSocket("com.rsevora.reddeck.preview" + (pinch ? ".pinch" : ""))) {
             while (true) {
                 try (LocalSocket c = s.accept()) {
                     int who = c.getPeerCredentials().getUid();
                     if (who != SHELL && who != Process.ROOT_UID) continue;
-                    c.getOutputStream().write(screen().getBytes(StandardCharsets.UTF_8));
+                    if (pinch) pinch(new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8)).readLine().split(" "));
+                    c.getOutputStream().write((pinch ? "done" : screen()).getBytes(StandardCharsets.UTF_8));
                 } catch (IOException e) {
                     // The PC left; the next one is waited for.
                 }
             }
         } catch (IOException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    /** Two fingers, which Android's own tool cannot do: the middle, how far apart at first and at the end, in pixels. */
+    private static void pinch(String[] a) {
+        float x = Float.parseFloat(a[0]), y = Float.parseFloat(a[1]), from = Float.parseFloat(a[2]), to = Float.parseFloat(a[3]);
+        long start = SystemClock.uptimeMillis();
+        touch(start, MotionEvent.ACTION_DOWN, x, y, from, 1);
+        touch(start, MotionEvent.ACTION_POINTER_DOWN | 1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT, x, y, from, 2);
+        for (int i = 0; i <= 20; i++) {
+            SystemClock.sleep(16);
+            touch(start, MotionEvent.ACTION_MOVE, x, y, from + (to - from) * i / 20, 2);
+        }
+        touch(start, MotionEvent.ACTION_POINTER_UP | 1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT, x, y, to, 2);
+        // The finger that is left slides on a little, as it would.
+        touch(start, MotionEvent.ACTION_MOVE, x + 90, y, to, 1);
+        touch(start, MotionEvent.ACTION_UP, x + 90, y, to, 1);
+    }
+
+    private static void touch(long start, int action, float x, float y, float apart, int fingers) {
+        MotionEvent.PointerProperties[] p = new MotionEvent.PointerProperties[fingers];
+        MotionEvent.PointerCoords[] c = new MotionEvent.PointerCoords[fingers];
+        for (int i = 0; i < fingers; i++) {
+            p[i] = new MotionEvent.PointerProperties();
+            p[i].id = i;
+            p[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+            c[i] = new MotionEvent.PointerCoords();
+            c[i].x = x + (i == 0 ? -apart : apart) / 2;
+            c[i].y = y;
+            c[i].pressure = c[i].size = 1;
+        }
+        MotionEvent e = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, fingers, p, c, 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+        CountDownLatch done = new CountDownLatch(1);
+        new Handler(Looper.getMainLooper()).post(() -> {
+            for (View v : WindowInspector.getGlobalWindowViews()) if (v.hasWindowFocus()) v.dispatchTouchEvent(e);
+            e.recycle();
+            done.countDown();
+        });
+        try {
+            done.await(3, TimeUnit.SECONDS);
+        } catch (InterruptedException x2) {
+            Thread.currentThread().interrupt();
         }
     }
 

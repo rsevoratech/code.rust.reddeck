@@ -15,8 +15,12 @@ use windows_future::{AsyncStatus, IAsyncOperation};
 
 /// Waits for Windows, but not for ever: a hung program must not stop the others.
 fn wait<T: RuntimeType + 'static>(op: Result<IAsyncOperation<T>>) -> Option<T> {
+    wait_for(op, 900)
+}
+
+pub fn wait_for<T: RuntimeType + 'static>(op: Result<IAsyncOperation<T>>, ms: u64) -> Option<T> {
     let op = op.ok()?;
-    let end = Instant::now() + Duration::from_millis(900);
+    let end = Instant::now() + Duration::from_millis(ms);
     loop {
         match op.Status().ok()? {
             AsyncStatus::Completed => return op.GetResults().ok(),

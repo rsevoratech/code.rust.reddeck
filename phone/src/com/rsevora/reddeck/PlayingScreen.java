@@ -18,9 +18,12 @@ import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** What plays now: players on top, the cover, and every control within reach of a thumb. */
+/**
+ * What plays now: its picture, and every control within reach of a thumb. A film or a wide picture fills the upper part
+ * of the screen, a cover floats there.
+ */
 final class PlayingScreen {
-    final LinearLayout view;
+    final FrameLayout view;
     private final MainActivity app;
     private final Ui ui;
     private final LinearLayout body, tools;
@@ -28,6 +31,9 @@ final class PlayingScreen {
     private final View left;
     private final FrameLayout empty;
     private final Cover cover;
+    /** Only upright; sideways the cover has the height of the screen anyway. */
+    private final Fade large;
+    private int above;
     private final TextView title, by, now, length, hint, bubble;
     private final View times;
     private final Slide seek, volume;
@@ -42,14 +48,19 @@ final class PlayingScreen {
         this.ui = ui;
         note = app.getDrawable(R.drawable.ic_note).mutate();
         // Upright everything is one column; sideways the cover stands left, the controls right of it.
-        view = wide ? ui.row() : ui.column();
-        view.setPadding(ui.dp(wide ? 8 : 28), ui.dp(wide ? 16 : 8), ui.dp(28), ui.dp(wide ? 16 : 8));
-        LinearLayout left = wide ? ui.column() : view, right = wide ? ui.column() : view;
+        LinearLayout all = wide ? ui.row() : ui.column();
+        view = new FrameLayout(app);
+        view.setClipChildren(false);
+        large = wide ? null : new Fade(app, false);
+        if (large != null) view.addView(large, new FrameLayout.LayoutParams(-1, ui.dp(400), Gravity.TOP));
+        view.addView(all, Ui.fill());
+        all.setPadding(ui.dp(wide ? 8 : 28), ui.dp(wide ? 16 : 8), ui.dp(28), ui.dp(wide ? 16 : 8));
+        LinearLayout left = wide ? ui.column() : all, right = wide ? ui.column() : all;
         this.left = wide ? left : null;
         if (wide) {
-            view.addView(left, new LinearLayout.LayoutParams(0, -1, 42));
+            all.addView(left, new LinearLayout.LayoutParams(0, -1, 42));
             right.setGravity(Gravity.CENTER_VERTICAL);
-            view.addView(right, ui.margins(new LinearLayout.LayoutParams(0, -1, 58), 28, 0, 0, 0));
+            all.addView(right, ui.margins(new LinearLayout.LayoutParams(0, -1, 58), 28, 0, 0, 0));
         }
         dock = new Dock(ui, (id, longer) -> app.choose(id));
 
@@ -59,6 +70,7 @@ final class PlayingScreen {
         left.addView(cover, ui.margins(new LinearLayout.LayoutParams(-1, 0, 1), 0, 0, 0, wide ? 12 : 4));
         right.addView(body, new LinearLayout.LayoutParams(-1, -2));
         cover.setOnTouchListener(new Swipe());
+        cover.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> v.post(this::fit));
         cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
 
         title = ui.text("", wide ? 24 : 26, Ui.INK, ui.strong, wide ? 1 : 2);
@@ -155,6 +167,28 @@ final class PlayingScreen {
         empty.addView(quiet, Ui.fill());
     }
 
+    /** How far the clock's bar reaches down; the large picture begins behind it. */
+    void above(int n) {
+        if (above == n) return;
+        above = n;
+        fit();
+    }
+
+    private void fit() {
+        if (large == null || cover.getHeight() == 0) return;
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) large.getLayoutParams();
+        int high = above + cover.getBottom() + ui.dp(44);
+        if (p.height == high && p.topMargin == -above) return;
+        p.height = high;
+        p.topMargin = -above;
+        large.setLayoutParams(p);
+    }
+
+    /** A cover is square; what is wide, and every film, may fill the width. */
+    private boolean fills(JSONObject p, Bitmap art) {
+        return large != null && art != null && (!p.optString("film").isEmpty() || art.getWidth() >= 480 && art.getWidth() > art.getHeight() * 1.4f);
+    }
+
     private void bubble(boolean on, float part) {
         bubble.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
         float w = seek.getWidth(), x = part * w - bubble.getWidth() / 2f;
@@ -180,13 +214,13 @@ final class PlayingScreen {
                     moved = false;
                     speed = VelocityTracker.obtain();
                     v.animate().cancel();
+                    if (large != null) large.animate().cancel();
                     break;
                 case MotionEvent.ACTION_MOVE:
                     if (!moved && Math.hypot(dx, dy) > slop) moved = true;
                     if (moved) {
                         // Alone there is nothing to go to, and it only gives a little.
-                        v.setTranslationX(app.alone() ? dx * .12f : dx);
-                        v.setAlpha(app.alone() ? 1 : 1 - Math.min(.6f, Math.abs(dx) / v.getWidth()));
+                        move(v, app.alone() ? dx * .12f : dx, app.alone() ? 1 : 1 - Math.min(.6f, Math.abs(dx) / v.getWidth()));
                     }
                     break;
                 case MotionEvent.ACTION_UP:
@@ -196,8 +230,7 @@ final class PlayingScreen {
                     if (!moved) play.performClick();
                     else if (far && Math.abs(dx) > Math.abs(dy) && !app.alone()) {
                         app.step(dx < 0 ? 1 : -1);
-                        v.setTranslationX(dx < 0 ? v.getWidth() / 2f : -v.getWidth() / 2f);
-                        v.setAlpha(0);
+                        move(v, dx < 0 ? v.getWidth() / 2f : -v.getWidth() / 2f, 0);
                     }
                     end(v);
                     return true;
@@ -214,9 +247,19 @@ final class PlayingScreen {
             return true;
         }
 
+        private void move(View v, float x, float alpha) {
+            for (View o : new View[] {v, large}) {
+                if (o == null) continue;
+                o.setTranslationX(x);
+                o.setAlpha(alpha);
+            }
+        }
+
         private void end(View v) {
             speed.recycle();
-            v.animate().translationX(0).alpha(1).setDuration(240).setInterpolator(new android.view.animation.DecelerateInterpolator(2));
+            for (View o : new View[] {v, large}) {
+                if (o != null) o.animate().translationX(0).alpha(1).setDuration(240).setInterpolator(new android.view.animation.DecelerateInterpolator(2));
+            }
         }
     }
 
@@ -233,11 +276,20 @@ final class PlayingScreen {
         Ui.show(cover, p != null);
         Ui.show(dock, p != null);
         if (left != null) Ui.show(left, p != null);
-        if (p == null) return;
+        if (p == null) {
+            if (large != null) Ui.show(large, false);
+            return;
+        }
         String id = p.optString("id");
         Bitmap art = app.art(p);
         int accent = Ui.accent(art);
         cover.set(art, app.icon(id), note);
+        boolean fills = fills(p, art);
+        cover.bare(fills);
+        if (large != null) {
+            Ui.show(large, fills);
+            if (fills) large.set(art, 0);
+        }
         String name = p.optString("title");
         text(title, name.isEmpty() ? p.optString("name") : name);
         text(by, p.optString("by"));

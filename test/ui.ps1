@@ -25,6 +25,11 @@ function Screen {
     if ($lines[0] -notlike 'front*') { return $null }
     $size = $lines[0].Split("`t"); $script:lies = [int]$size[1] -gt [int]$size[2]; $lines
 }
+function Pinch($x, $y, $from, $to) {
+    if (-not (InFront)) { throw 'the test app is not in front' }
+    $c = New-Object Net.Sockets.TcpClient
+    try { $c.Connect('127.0.0.1', 48817); $c.ReceiveTimeout = 8000; $s = $c.GetStream(); $b = [Text.Encoding]::ASCII.GetBytes("$x $y $from $to`n"); $s.Write($b, 0, $b.Length); (New-Object IO.StreamReader($s)).ReadToEnd() -eq 'done' } catch { $false } finally { $c.Dispose() }
+}
 function InFront { $null -ne (Screen) }
 function Shell { if (-not (Until 1500 { InFront })) { throw 'the test app is not in front; stopped so nothing else is touched' }; Adb shell @args | Out-Null }
 function Shot($name) { if ($Pictures -and (InFront)) { Start-Sleep -Milliseconds 400; Adb shell screencap -p /data/local/tmp/rd-ui.png; Adb pull /data/local/tmp/rd-ui.png "$Shots\$name.png" | Out-Null } }
@@ -73,7 +78,7 @@ try {
     $deck = [Hidden]::Start("$run --pair-file `"$tmp\qr.txt`"")
     [void](Until 10000 { Test-Path "$tmp\qr.txt" })
     # --- the phone side
-    Adb reverse tcp:48812 tcp:48812 | Out-Null; Adb forward tcp:48816 localabstract:com.rsevora.reddeck.preview | Out-Null
+    Adb reverse tcp:48812 tcp:48812 | Out-Null; Adb forward tcp:48816 localabstract:com.rsevora.reddeck.preview | Out-Null; Adb forward tcp:48817 localabstract:com.rsevora.reddeck.preview.pinch | Out-Null
     if (-not $install.WaitForExit(60000) -or $install.ExitCode) { throw 'the test copy cannot be installed' }
     Adb shell "pm grant $app android.permission.CAMERA; settings put system accelerometer_rotation 0; settings put system user_rotation 0"
     $qr = (Get-Content "$tmp\qr.txt" -Raw).Trim(); $slow = if ($Pictures) { '--ez slow true' }
@@ -153,6 +158,7 @@ try {
     # --- shortcuts
     if ($Only -contains 'tiles') {
     [void](Tap 'Shortcuts'); Shot 'tiles'
+    Check 'its lock reaches the PC' ((Tap 'Lock the PC') -and (Until 3000 { @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue)[-1] -eq 'Lock' }))
     Check 'a shortcut opens its page' ((Tap 'Elsewhere') -and (Until 4000 { (Get-Content "$tmp\opened.txt" -ErrorAction SilentlyContinue) -eq $wide }))
     if (-not $NoTabs) { Check 'one that is open is marked' ((See 'Second, open' 20000) -ne $null); Shot 'tiles-open' }
     Turn 1; Check 'turning keeps the shortcuts' ((See 'Elsewhere') -ne $null); Shot 'wide-tiles'
@@ -174,6 +180,11 @@ try {
     Start-Sleep -Milliseconds 500; $n = @(Hand).Count; Drag $p.X $p.Y $p.X $p.Y 1500; Start-Sleep -Milliseconds 300; Sum $n
     Check "a resting thumb on a phone that lies still moves nothing ($($h.Count) steps, $x to the right, $y down)" ($h.Count -le 3)
     $n = @(Hand).Count; Drag $w.X ($w.Y + 300) $w.X ($w.Y - 300) 500; Start-Sleep -Milliseconds 300; Sum $n; Check 'the strip scrolls' (@($h -like 'Wheel(-*').Count -gt 5 -and @($h -notlike 'Wheel(-*').Count -eq 0)
+    foreach ($z in @(300, 620, 'Zoom(1)', 'larger'), @(620, 300, 'Zoom(-1)', 'smaller')) {
+        Start-Sleep -Milliseconds 400; $n = @(Hand).Count; $b = Pinch $p.X $p.Y $z[0] $z[1]; Start-Sleep -Milliseconds 400; Sum $n
+        Check "two fingers make it $($z[3]) ($($h.Count) steps), without a click or moving the pointer" ($b -and $h.Count -eq 5 -and @($h -ne $z[2]).Count -eq 0)
+    }
+    Shell input tap $p.X $p.Y; Check 'and then a tap clicks again' (Until 3000 { @(Hand)[-1] -eq 'Click' })
     Check 'the buttons' ((Tap 'Page back') -and (Until 2000 { @(Hand)[-1] -eq 'Back' }) -and (Tap 'Right click') -and (Until 2000 { @(Hand)[-1] -eq 'Menu' }))
     $s = (Vlc).state; $b = Tap $(if ($s -eq 'playing') { 'Pause' } else { 'Play' }); $t = Until 3000 { (Vlc).state -ne $s }; Check "play and pause (was $s, is $((Vlc).state), button $(if ($b) { 'found' } else { 'not found' }))" ($b -and $t); Hold
     Start-Sleep -Milliseconds 800; Shell input keyevent KEYCODE_BACK; Check 'Back leads to the shortcuts' ((See 'Elsewhere') -ne $null)
@@ -186,7 +197,7 @@ try {
     [void](Tap 'Films'); Check 'a film that is still downloading is marked' ((See 'Half Film, still downloading' 8000) -ne $null); Shot 'films'
     $s = [IO.File]::Open($half, 'Open'); $s.Position = 44; for ($i = 0; $i -lt 40; $i++) { $s.Write($q, 0, 1000000) }; $s.Close()
     [void](Tap 'Playing'); [void](See 'Position'); [void](Tap 'Films'); Check 'and no longer once it is complete' ((See 'Half Film' 8000) -ne $null -and (Gone '*still downloading*'))
-    [void](Tap 'Test Film'); [void](See 'Play on the PC'); Shot 'film'
+    Drag 540 1500 540 700 400; [void](Tap 'Test Film'); [void](See 'Play on the PC'); Shot 'film'
     Check 'a film opens its panel and plays' ((Tap 'Play on the PC') -and (Until 5000 { (Vlc).information.category.meta.filename -like 'Test.Film*' }))
     Hold; Check 'and the deck shows it' ((See '*Film') -ne $null)
     }
@@ -206,7 +217,7 @@ try {
     $crash = Adb logcat -d -b crash | Select-String $app; Check 'the app never crashed' (-not $crash); if ($crash) { Adb logcat -d -b crash | Select-Object -Last 25 }
 } finally {
     Adb shell "settings put system user_rotation $turn; settings put system accelerometer_rotation $auto; rm -f /data/local/tmp/rd-ui.png"
-    Adb uninstall $app | Out-Null; Adb reverse --remove tcp:48812; Adb forward --remove tcp:48816
+    Adb uninstall $app | Out-Null; Adb reverse --remove tcp:48812; Adb forward --remove tcp:48816; Adb forward --remove tcp:48817
     foreach ($i in $mine + $deck) { if ($i) { Stop-Process -Id $i -Force -ErrorAction SilentlyContinue } }
     Get-CimInstance Win32_Process -Filter "Name='msedge.exe' or Name='notepad.exe' or Name='vlc.exe'" | Where-Object { $_.CommandLine -like "*$tmp*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     for ($i = 0; $i -lt 10 -and (Test-Path $tmp); $i++) { Start-Sleep -Milliseconds 500; Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }

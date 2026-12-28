@@ -16,7 +16,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * The first screen: the magic remote as a wide card, and below it the web pages and apps the user chose. The PC goes to
+ * The first screen: a button that locks the PC, the magic remote as a wide card, and below it the web pages and apps the user chose. The PC goes to
  * the one that is open already, or opens it.
  */
 final class TilesScreen {
@@ -52,13 +52,19 @@ final class TilesScreen {
             // Sideways the remote stands beside the others, as high as the screen.
             LinearLayout two = ui.row();
             two.setPadding(ui.dp(8), 0, ui.dp(28), 0);
-            two.addView(first, ui.margins(ui.box(188, -1), 0, 16, 14, 16));
+            LinearLayout side = ui.column();
+            side.addView(first, new LinearLayout.LayoutParams(-1, 0, 1));
+            side.addView(lock(56), ui.margins(ui.box(-1, 56), 0, 12, 0, 0));
+            two.addView(side, ui.margins(ui.box(188, -1), 0, 16, 14, 16));
             s.setPadding(0, ui.dp(16), 0, ui.dp(4));
             two.addView(s, new LinearLayout.LayoutParams(0, -1, 1));
             view.addView(two, Ui.fill());
         } else {
             s.setPadding(ui.dp(28), ui.dp(16), ui.dp(28), ui.dp(4));
-            all.addView(ui.text("Shortcuts", 34, Ui.INK, ui.strong, 1), ui.margins(ui.box(-1, -2), 0, 0, 0, 18));
+            LinearLayout head = ui.row();
+            head.addView(ui.text("Shortcuts", 34, Ui.INK, ui.strong, 1), new LinearLayout.LayoutParams(0, -2, 1));
+            head.addView(lock(48), ui.box(48, 48));
+            all.addView(head, ui.margins(ui.box(-1, -2), 0, 0, 0, 14));
             all.addView(first, ui.margins(ui.box(-1, 104), 0, 0, 0, 14));
             view.addView(s, Ui.fill());
         }
@@ -66,6 +72,10 @@ final class TilesScreen {
         all.addView(none, ui.margins(ui.box(-1, -2), 0, 12, 0, 0));
         Ui.show(first, false);
         Ui.show(none, false);
+    }
+
+    private View lock(float high) {
+        return ui.button(R.drawable.ic_lock, "Lock the PC", high, 24, Ui.GLASS, Ui.INK, v -> app.lock());
     }
 
     void set(JSONObject m) {

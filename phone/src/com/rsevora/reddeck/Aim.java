@@ -27,6 +27,12 @@ final class Aim {
         return Math.min(1.35f, .3f + fast * 1.1f) * Math.min(1, (fast - .02f) / .02f);
     }
 
+    /** How many steps to zoom when two fingers went from one distance to another and `done` steps are made already. */
+    static int zoom(float from, float to, int done) {
+        double much = Math.log(to / from) / Math.log(1.15); // twice as far is five steps: 100 to 200 % in a browser
+        return (int) (much - done); // a whole step from where it stands, so it never flutters between two
+    }
+
     private static float dot(float[] a, float[] b) {
         return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     }

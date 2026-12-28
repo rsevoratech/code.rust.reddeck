@@ -8,6 +8,7 @@ mod hub;
 mod media;
 mod net;
 mod setup;
+mod still;
 mod store;
 mod system;
 mod tiles;

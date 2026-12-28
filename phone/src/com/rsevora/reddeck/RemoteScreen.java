@@ -21,7 +21,7 @@ import android.widget.TextView;
 
 /**
  * The magic remote. While a thumb rests on the pad the PC's pointer follows where the phone points; a thumb that
- * slides moves it like a touchpad. A tap clicks, a tap followed at once by a hold drags.
+ * slides moves it like a touchpad. A tap clicks, a tap followed at once by a hold drags, two fingers zoom.
  */
 final class RemoteScreen {
     final LinearLayout view;
@@ -58,7 +58,7 @@ final class RemoteScreen {
         i.setImageResource(R.drawable.ic_remote);
         i.setImageTintList(ColorStateList.valueOf(Ui.FAINT));
         hint.addView(i, ui.box(64, 64));
-        String[] how = {motion.works() ? "Hold and point the phone" : "Slide to move", motion.works() ? "or slide. Tap to click" : "Tap to click"};
+        String[] how = {motion.works() ? "Hold and point the phone" : "Slide to move", motion.works() ? "or slide. Tap to click" : "Tap to click", "Pinch to zoom"};
         for (String s : how) {
             TextView t = ui.text(s, 16, Ui.SOFT, ui.medium, 2);
             t.setGravity(Gravity.CENTER);
@@ -113,9 +113,10 @@ final class RemoteScreen {
     }
 
     private final class Pad implements View.OnTouchListener, Choreographer.FrameCallback {
-        private float x, y, fromX, fromY, sumX, sumY, moved;
+        private float x, y, fromX, fromY, sumX, sumY, moved, apart;
         private long downAt, tapAt, sentAt;
-        private boolean down, slides, points, drags, second;
+        private boolean down, slides, points, drags, second, pinches;
+        private int zoomed;
 
         @Override
         public boolean onTouch(View v, MotionEvent e) {
@@ -128,9 +129,21 @@ final class RemoteScreen {
                     second = downAt - tapAt < AGAIN;
                     slides = points = drags = false;
                     down = true;
+                    Choreographer.getInstance().removeFrameCallback(this);
                     Choreographer.getInstance().postFrameCallback(this);
                     return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    if (!pinches) pinch();
+                    apart = 0;
+                    return true;
+                case MotionEvent.ACTION_POINTER_UP:
+                    apart = 0; // other fingers, another distance
+                    return true;
                 case MotionEvent.ACTION_MOVE:
+                    if (pinches) {
+                        zoom(e);
+                        return true;
+                    }
                     if (!down) return true;
                     float dx = e.getX() - x, dy = e.getY() - y;
                     if (!slides && !points && Math.hypot(e.getX() - fromX, e.getY() - fromY) > ui.dp(8)) begin(false);
@@ -146,6 +159,12 @@ final class RemoteScreen {
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    if (pinches) {
+                        pinches = false;
+                        tapAt = 0;
+                        ui.draggedAt = SystemClock.elapsedRealtime();
+                        light(false);
+                    }
                     if (!down) return true;
                     down = false;
                     flush();
@@ -177,6 +196,29 @@ final class RemoteScreen {
                 app.hand("down");
                 pad.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             }
+        }
+
+        /** From the second finger until all are up the pointer stands still. */
+        private void pinch() {
+            pinches = true;
+            if (down) flush();
+            down = false;
+            if (drags) app.hand("up");
+            drags = false;
+            light(true);
+        }
+
+        private void zoom(MotionEvent e) {
+            if (!shown || e.getPointerCount() < 2) return;
+            float now = Math.max(ui.dp(40), (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)));
+            if (apart == 0) {
+                apart = now;
+                zoomed = 0;
+            }
+            int n = Aim.zoom(apart, now, zoomed);
+            zoomed += n;
+            for (int i = Math.abs(n); i > 0; i--) app.hand(n > 0 ? "in" : "out");
+            if (n != 0) pad.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         }
 
         private void add(float dx, float dy) {

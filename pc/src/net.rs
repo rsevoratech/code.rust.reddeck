@@ -221,6 +221,7 @@ fn serve(app: Arc<App>, sock: TcpStream, config: Arc<rustls::ServerConfig>) -> i
             }
             Some("open") => {
                 let at = v["at"].as_i64().filter(|a| (0..=172_800_000).contains(a)).unwrap_or(0);
+                films::HURRY.store(true, SeqCst);
                 let _ = app.films.send(films::Msg::Open(me.clone(), v["id"].as_str().unwrap_or("").into(), at));
             }
             Some("desk") => {
@@ -239,6 +240,11 @@ fn serve(app: Arc<App>, sock: TcpStream, config: Arc<rustls::ServerConfig>) -> i
                 Some(hand::Do::By(..) | hand::Do::Wheel(_)) => {}
                 _ => me.send("{\"t\":\"note\",\"s\":\"Magic remote is off on the PC\"}"),
             },
+            Some("lock") => {
+                if !crate::system::lock() {
+                    me.send("{\"t\":\"note\",\"s\":\"Windows did not lock the PC\"}");
+                }
+            }
             Some("do") => {
                 if let Some(a) = crate::hub::Act::parse(&v) {
                     let _ = app.hub.send(Ev::Do(a));

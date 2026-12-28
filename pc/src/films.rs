@@ -2,6 +2,7 @@
 //! The phone only ever names a film by the number it got in the list, never by a path.
 use crate::hub::Ev;
 use crate::net::{App, Client};
+use crate::still::{self, Still};
 use crate::util::{b64, sha256, wide};
 use crate::vlc;
 use serde_json::json;
@@ -10,10 +11,11 @@ use std::io::{Read, Seek, SeekFrom};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
+use windows::Media::FaceAnalysis::FaceDetector;
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -43,6 +45,11 @@ const MOST: usize = 1000;
 
 /// The hidden VLC that is making a picture right now; it is not the user's player.
 pub static WORKER: AtomicU32 = AtomicU32::new(0);
+/// The phone wants to see a film, so making pictures stops at once.
+pub static HURRY: AtomicBool = AtomicBool::new(false);
+
+/// Where in a film a picture is looked for, in hundredths. Not near the end, which would give it away.
+const SPOTS: [i64; 6] = [20, 34, 12, 46, 27, 56];
 
 pub fn default_folder() -> Option<PathBuf> {
     let own = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Videos"));
@@ -66,7 +73,7 @@ pub fn scan(root: &Path) -> Vec<Film> {
             }
             let (title, year, tag) = name(&path.file_stem().unwrap_or_default().to_string_lossy());
             // The number at the end changes when the pictures are made in another way, so that all are made anew.
-            let hash = sha256(format!("{}|2", path.to_string_lossy().to_lowercase()).as_bytes());
+            let hash = sha256(format!("{}|3", path.to_string_lossy().to_lowercase()).as_bytes());
             let modified = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
             let id = b64(&hash[..9]).replace('+', "-").replace('/', "_"); // also a file name
             out.push(Film { id, path, title, year, tag, modified });
@@ -82,6 +89,24 @@ fn sample(p: &Path, size: u64) -> bool {
     let name = low(p.file_stem());
     let end = name.strip_suffix("sample").is_some_and(|s| s.is_empty() || s.ends_with(['-', '.', '_', ' ']));
     size < 1 << 30 && (end || name.starts_with("sample-") || low(p.parent().and_then(|d| d.file_name())) == "sample")
+}
+
+/// The upright poster that lies beside a film, when the folder is that film's own.
+fn poster(film: &Path) -> Option<Vec<u8>> {
+    let dir = film.parent()?;
+    let films = std::fs::read_dir(dir).ok()?.flatten().filter(|e| {
+        let p = e.path();
+        let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+        KINDS.contains(&ext.as_str()) && e.metadata().is_ok_and(|m| m.len() >= SMALLEST && !sample(&p, m.len()))
+    });
+    if films.count() != 1 {
+        return None;
+    }
+    ["poster.jpg", "folder.jpg", "cover.jpg", "poster.png", "folder.png", "cover.png"]
+        .iter()
+        .map(|n| dir.join(n))
+        .find(|p| std::fs::metadata(p).is_ok_and(|m| (20_000..12_000_000).contains(&m.len())))
+        .and_then(|p| std::fs::read(p).ok())
 }
 
 /// Whether all of a file is there. A download has its full size from the start, and what is still missing is empty;
@@ -149,7 +174,13 @@ pub fn name(stem: &str) -> (String, Option<u16>, &'static str) {
         at += word.len();
     }
     let t = s[..end].trim_matches([' ', '-', '(', '[', '.', '_']);
-    (if t.is_empty() { stem.into() } else { t.chars().take(120).collect() }, year, tag)
+    let mut t: String = if t.is_empty() { stem.into() } else { t.chars().take(120).collect() };
+    if t == t.to_lowercase() {
+        // Some files are named in small letters only.
+        let mut first = true;
+        t = t.chars().map(|c| if std::mem::replace(&mut first, c == ' ') { c.to_uppercase().next().unwrap_or(c) } else { c }).collect();
+    }
+    (t, year, tag)
 }
 
 /// Where VLC says each file was left, in milliseconds, with the lower-case file name, the last one first.
@@ -225,17 +256,21 @@ struct Shelf {
     asking: Vec<Arc<Client>>,
     /// No picture could be made of these; not tried again until they change.
     without: HashSet<String>,
+    /// The film a picture is being chosen for, how many spots were seen, and the best so far.
+    trying: Option<(String, usize, Option<Still>)>,
+    faces: Option<FaceDetector>,
 }
 
 pub fn run(app: Arc<App>, dir: PathBuf, rx: Receiver<Msg>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
-    let mut s = Shelf { app, dir: dir.join("pictures"), known: HashMap::new(), todo: vec![], asking: vec![], without: HashSet::new() };
+    let mut s = Shelf { app, dir: dir.join("pictures"), known: HashMap::new(), todo: vec![], asking: vec![], without: HashSet::new(), trying: None, faces: None };
     let mut later: Vec<(Arc<Client>, String)> = vec![];
     loop {
         // Pictures take seconds each, so everything else goes first.
         let m = if later.is_empty() && s.todo.is_empty() {
+            (s.trying, s.faces) = (None, None);
             let Ok(m) = rx.recv() else { return };
             Some(m)
         } else {
@@ -248,6 +283,7 @@ pub fn run(app: Arc<App>, dir: PathBuf, rx: Receiver<Msg>) {
         match m {
             Some(Msg::List(c)) => s.list(&c),
             Some(Msg::Open(c, id, at)) => {
+                HURRY.store(false, SeqCst);
                 if let Err(why) = s.open(&id, at) {
                     c.send(&json!({"t": "note", "s": why}).to_string());
                 }
@@ -263,12 +299,12 @@ pub fn run(app: Arc<App>, dir: PathBuf, rx: Receiver<Msg>) {
                 let here = s.app.clients.lock().unwrap().clone();
                 later.retain(|l| here.iter().any(|c| Arc::ptr_eq(c, &l.0)));
                 // One that needs less goes first when there is no room for the next.
-                let Some(i) = later.iter().position(|l| s.may_work(&l.1)) else { continue };
-                let (c, id) = later.remove(i);
-                if s.make_picture(&id) {
+                let begun = later.iter().position(|l| s.trying.as_ref().is_some_and(|t| t.0 == l.1)).filter(|i| s.may_work(&later[*i].1));
+                let Some(i) = begun.or_else(|| later.iter().position(|l| s.may_work(&l.1))) else { continue };
+                // One look at a time, so that whatever the phone asks meanwhile never waits long.
+                if s.make_picture(&later[i].1) {
+                    let (c, id) = later.remove(i);
                     s.send_picture(&c, &id);
-                } else {
-                    later.insert(0, (c, id)); // a film started meanwhile
                 }
             }
         }
@@ -364,26 +400,68 @@ impl Shelf {
         c.send(&json!({"t": "pic", "id": id, "data": data.map(|d| b64(&d))}).to_string());
     }
 
-    /// Lets a hidden VLC at the lowest priority save one frame, a fifth into the film. False when it
-    /// was stopped because the user started a film.
+    /// Takes the next look at a film whose picture is still to be chosen. True when that is settled.
     fn make_picture(&mut self, id: &str) -> bool {
-        let (Some(f), Some(to), Some(vlc)) = (self.film(id), self.file(id), vlc::program()) else { return true };
+        let (Some(f), Some(to)) = (self.film(id), self.file(id)) else { return true };
         if to.exists() || self.without.contains(id) || self.known.get(id).is_some_and(|k| k.part) {
             return true;
         }
+        if self.faces.is_none() {
+            self.faces = still::detector();
+        }
+        let (mut turn, mut best) = match self.trying.take() {
+            Some(t) if t.0 == id => (t.1, t.2),
+            _ => (0, None),
+        };
+        // One that came with the film was made to be looked at.
+        if turn == 0
+            && let Some(s) = poster(&f.path).and_then(|d| still::judge(&d, self.faces.as_ref()))
+        {
+            (turn, best) = (SPOTS.len(), Some(s));
+        }
+        if turn < SPOTS.len() {
+            let from = self.known.get(id).filter(|k| k.length > 0).map_or(1500 + turn as i64 * 900, |k| k.length * SPOTS[turn] / 100_000);
+            match self.frame(&f.path, from) {
+                None => {
+                    self.trying = Some((id.into(), turn, best)); // disturbed; the same spot again later
+                    return false;
+                }
+                Some(data) => {
+                    let s = still::judge(&data, self.faces.as_ref());
+                    if s.as_ref().is_some_and(|s| best.as_ref().is_none_or(|b| s.score > b.score)) {
+                        best = s;
+                    }
+                    turn += 1;
+                }
+            }
+        }
+        if turn < SPOTS.len() && best.as_ref().is_none_or(|b| b.score < still::GOOD) {
+            self.trying = Some((id.into(), turn, best));
+            return false;
+        }
+        let new = self.dir.join("new.jpg");
+        let done = best.and_then(|b| b.jpeg()).is_some_and(|j| {
+            std::fs::create_dir_all(&self.dir).is_ok() && std::fs::write(&new, j).is_ok() && std::fs::rename(&new, &to).is_ok()
+        });
+        if !done {
+            self.without.insert(id.into());
+        }
+        true
+    }
+
+    /// Lets a hidden VLC at the lowest priority save the frame at that second; empty when it could not. None when it
+    /// was stopped because the user wants to see a film.
+    fn frame(&self, film: &Path, from: i64) -> Option<Vec<u8>> {
         let tmp = self.dir.join("new");
         let _ = std::fs::remove_dir_all(&tmp);
-        if std::fs::create_dir_all(&tmp).is_err() {
-            return true;
-        }
-        let from = self.known.get(id).filter(|k| k.length > 0).map_or(300, |k| k.length / 5000);
+        let (Some(vlc), Ok(_)) = (vlc::program(), std::fs::create_dir_all(&tmp)) else { return Some(vec![]) };
         let child = Command::new(vlc)
             .args(["-I", "dummy", "--dummy-quiet", "--ignore-config", "--no-one-instance", "--no-audio", "--aout", "adummy", "--no-spu", "--no-osd"])
             .args(["--avcodec-hw=none", "--avcodec-threads=1", "--avcodec-skiploopfilter=4", "--vout=dummy", "--video-filter=scene"])
             .args(["--scene-format=jpg", "--scene-width=1280", "--scene-ratio=1000", "--scene-prefix=p", "--run-time=1", "--play-and-exit"])
             .arg(format!("--scene-path={}", tmp.display()))
             .arg(format!("--start-time={from}"))
-            .arg(&f.path)
+            .arg(film)
             .arg("vlc://quit")
             .creation_flags(CREATE_NO_WINDOW.0 | IDLE_PRIORITY_CLASS.0)
             .stdin(Stdio::null())
@@ -396,19 +474,16 @@ impl Shelf {
             let end = Instant::now() + Duration::from_secs(40);
             while matches!(child.try_wait(), Ok(None)) && Instant::now() < end && !disturbed {
                 std::thread::sleep(Duration::from_millis(80));
-                disturbed = self.app.playing.load(SeqCst);
+                disturbed = self.app.playing.load(SeqCst) || HURRY.load(SeqCst);
             }
             let _ = child.kill();
             let _ = child.wait();
             WORKER.store(0, SeqCst);
         }
         let made = std::fs::read_dir(&tmp).into_iter().flatten().flatten().map(|e| e.path()).next();
-        let done = made.is_some_and(|m| std::fs::rename(m, &to).is_ok());
-        if !done && !disturbed {
-            self.without.insert(id.into());
-        }
+        let data = made.and_then(|m| std::fs::read(m).ok()).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&tmp);
-        done || !disturbed
+        (!disturbed).then_some(data)
     }
 
     fn open(&self, id: &str, at: i64) -> Result<(), &'static str> {
@@ -458,6 +533,7 @@ mod tests {
         assert_eq!(n("Vanakkam Chennai HD"), "Vanakkam Chennai|0|");
         assert_eq!(n("1917.2019.1080p"), "1917|2019|1080p");
         assert_eq!(n("2012"), "2012|0|");
+        assert_eq!(n("rush.hour.2.2001.4khdr-kc"), "Rush Hour 2|2001|4K");
         assert_eq!(n("ಚಿತ್ರ (2020)"), "ಚಿತ್ರ|2020|");
     }
     #[test]
@@ -483,6 +559,21 @@ mod tests {
         let after = stamp(&p);
         std::fs::remove_file(&p).unwrap();
         assert!(all && room && !gap && !whole(&p) && before != after);
+    }
+    #[test]
+    fn a_poster_belongs_to_one_film() {
+        let d = std::env::temp_dir().join(format!("red-deck-poster-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let film = |n: &str| std::fs::File::create(d.join(n)).unwrap().set_len(SMALLEST).unwrap();
+        film("One.mkv");
+        std::fs::write(d.join("www.site.jpg"), vec![1; 30_000]).unwrap();
+        let other = poster(&d.join("One.mkv"));
+        std::fs::write(d.join("folder.jpg"), vec![2; 30_000]).unwrap();
+        let own = poster(&d.join("One.mkv"));
+        film("Two.mkv");
+        let shared = poster(&d.join("One.mkv"));
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(other.is_none() && own.is_some_and(|p| p[0] == 2) && shared.is_none());
     }
     #[test]
     fn samples_are_left_out() {

@@ -2,6 +2,7 @@ package com.rsevora.reddeck;
 
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
@@ -12,13 +13,19 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.Space;
 import android.widget.TextView;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** The film folder of the PC like a cinema: one film large on top, shelves to push sideways, then all of them. */
+/**
+ * The film folder of the PC like a cinema: one film large on top, shelves to push sideways, films that belong together
+ * as one card, then all of them. Pictures are as wide as the films, with the name below.
+ */
 final class FilmsScreen {
     final FrameLayout view;
     private final MainActivity app;
@@ -27,55 +34,51 @@ final class FilmsScreen {
     private final Fade heroPicture;
     private final TextView heroTitle, heroAbout, why;
     private final Cover heroLine;
+    private final View clock;
+    private final Drawable sign;
     private final int across, side;
     private final boolean wide;
     private final Rows rows = new Rows();
     private final List<Card> onShelves = new ArrayList<>();
+    /** The small pictures of films that belong together. */
+    private final Map<Cover, JSONObject> piled = new HashMap<>();
     private Shelves all = new Shelves(null);
 
-    /** A film as an upright poster, or wide with how much of it was seen. */
+    /** A film's picture, below it its name and what there is to know. */
     private final class Card {
-        final FrameLayout view;
-        final Cover cover;
-        final TextView title;
-        final View shade;
+        final LinearLayout view = ui.column();
+        final Cover cover = new Cover(app, ui.dp(16), false);
+        final TextView title = ui.text("", 15, Ui.INK, ui.medium, 1), under = ui.text("", 13, Ui.SOFT, ui.normal, 1);
         final ImageView live, part;
         JSONObject film;
         /** Kept while the card shows this film, so that it is not asked for over and over. */
         private Bitmap picture;
 
-        Card(boolean flat) {
-            view = new FrameLayout(app) {
+        Card() {
+            FrameLayout frame = new FrameLayout(app) {
                 @Override
                 protected void onMeasure(int w, int h) {
-                    int is = MeasureSpec.getSize(w);
-                    super.onMeasure(w, MeasureSpec.makeMeasureSpec(flat ? is * 9 / 16 : is * 3 / 2, MeasureSpec.EXACTLY));
+                    super.onMeasure(w, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w) * 9 / 16, MeasureSpec.EXACTLY));
                 }
             };
-            cover = new Cover(app, ui.dp(16), false);
-            view.addView(cover, Ui.fill());
-            // The name stands on the picture, so the lower part of it is darkened.
-            GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0, 0x400d090a, 0xe60d090a});
-            g.setCornerRadius(ui.dp(16));
-            shade = new View(app);
-            shade.setBackground(g);
-            view.addView(shade, Ui.fill());
-            title = ui.text("", 14, Ui.INK, ui.strong, 3);
-            title.setPadding(ui.dp(10), 0, ui.dp(10), ui.dp(flat ? 20 : 11));
-            view.addView(title, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-            live = new ImageView(app);
-            live.setImageResource(R.drawable.ic_wave);
-            live.setImageTintList(ColorStateList.valueOf(Ui.ON_LIGHT));
-            live.setBackground(ui.round(Ui.RED, 13));
+            frame.addView(cover, Ui.fill());
+            live = mark(R.drawable.ic_wave, Ui.ON_LIGHT, Ui.RED);
+            frame.addView(live, ui.margins(new FrameLayout.LayoutParams(ui.dp(26), ui.dp(26), Gravity.TOP | Gravity.END), 0, 8, 8, 0));
+            part = mark(R.drawable.ic_down, Ui.INK, 0xb30d090a);
+            frame.addView(part, ui.margins(new FrameLayout.LayoutParams(ui.dp(26), ui.dp(26), Gravity.TOP | Gravity.START), 8, 8, 0, 0));
+            view.addView(frame, ui.box(-1, -2));
+            view.addView(title, ui.margins(ui.box(-1, -2), 2, 9, 2, 0));
+            view.addView(under, ui.margins(ui.box(-1, -2), 2, 3, 2, 4));
+        }
+
+        private ImageView mark(int icon, int tint, int back) {
+            ImageView i = new ImageView(app);
+            i.setImageResource(icon);
+            i.setImageTintList(ColorStateList.valueOf(tint));
+            i.setBackground(ui.round(back, 13));
             int p = ui.dp(5);
-            live.setPadding(p, p, p, p);
-            view.addView(live, ui.margins(new FrameLayout.LayoutParams(ui.dp(26), ui.dp(26), Gravity.TOP | Gravity.END), 0, 8, 8, 0));
-            part = new ImageView(app);
-            part.setImageResource(R.drawable.ic_down);
-            part.setImageTintList(ColorStateList.valueOf(Ui.INK));
-            part.setBackground(ui.round(0xb30d090a, 13));
-            part.setPadding(p, p, p, p);
-            view.addView(part, ui.margins(new FrameLayout.LayoutParams(ui.dp(26), ui.dp(26), Gravity.TOP | Gravity.START), 8, 8, 0, 0));
+            i.setPadding(p, p, p, p);
+            return i;
         }
 
         void set(JSONObject f) {
@@ -86,12 +89,13 @@ final class FilmsScreen {
             String name = f.optString("title");
             long at = f.optLong("at"), dur = f.optLong("dur");
             if (picture == null) picture = app.picture(f.optString("id"));
-            cover.set(picture, null, null);
             // Without a picture it is a plain card in a colour of its own.
             cover.plain(Ui.siteColor(name));
+            cover.set(picture, null, sign);
             cover.seen(at > 0 && dur > 0 ? (float) at / dur : -1, Ui.RED);
             title.setText(name);
             boolean coming = f.optBoolean("part");
+            under.setText(at > 0 && dur > 0 ? left(f) : coming ? "Still downloading" : about(f, false).isEmpty() ? about(f, true) : about(f, false));
             Ui.show(part, coming);
             cover.setAlpha(coming ? .55f : 1);
             Ui.show(live, app.isPlaying(f.optString("id")));
@@ -125,10 +129,10 @@ final class FilmsScreen {
             LinearLayout l = (LinearLayout) old;
             if (l == null) {
                 l = ui.row();
-                l.setPadding(ui.dp(side), 0, ui.dp(28), ui.dp(12));
+                l.setPadding(ui.dp(side), 0, ui.dp(28), ui.dp(14));
                 Card[] c = new Card[across];
                 for (int k = 0; k < across; k++) {
-                    c[k] = new Card(false);
+                    c[k] = new Card();
                     l.addView(c[k].view, ui.margins(new LinearLayout.LayoutParams(0, -2, 1), k == 0 ? 0 : 12, 0, 0, 0));
                 }
                 l.setTag(c);
@@ -143,7 +147,8 @@ final class FilmsScreen {
         this.app = app;
         this.ui = ui;
         this.wide = wide;
-        across = wide ? 6 : 3;
+        across = wide ? 4 : 2;
+        sign = app.getDrawable(R.drawable.ic_film).mutate();
         side = wide ? 8 : 28;
         view = new FrameLayout(app);
         ListView list = new ListView(app);
@@ -157,12 +162,11 @@ final class FilmsScreen {
         FrameLayout hero = new FrameLayout(app);
         heroPicture = new Fade(app, wide);
         heroPicture.setOnClickListener(v -> open(all.first));
-        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-1, ui.dp(wide ? 236 : 300), Gravity.TOP);
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-1, ui.dp(wide ? 236 : 430), Gravity.TOP);
         if (wide) p.leftMargin = ui.dp(230);
         hero.addView(heroPicture, p);
-        if (!wide) hero.addView(ui.text("Films", 34, Ui.INK, ui.strong, 1), ui.margins(new FrameLayout.LayoutParams(-2, -2), side, 16, 0, 0));
         LinearLayout words = ui.column();
-        heroTitle = ui.text("", 30, Ui.INK, ui.strong, 2);
+        heroTitle = ui.text("", 32, Ui.INK, ui.strong, 2);
         words.addView(heroTitle);
         heroAbout = ui.text("", 15, Ui.SOFT, ui.normal, 1);
         words.addView(heroAbout, ui.margins(ui.box(-1, -2), 0, 6, 0, 0));
@@ -170,9 +174,10 @@ final class FilmsScreen {
         words.addView(heroLine, ui.margins(ui.box(-1, 4), 0, 12, 0, 0));
         heroKeys = ui.row();
         words.addView(heroKeys, ui.margins(ui.box(-1, 56), 0, 16, 0, 0));
-        FrameLayout.LayoutParams w = new FrameLayout.LayoutParams(wide ? ui.dp(330) : -1, -2, wide ? Gravity.CENTER_VERTICAL : Gravity.TOP);
-        hero.addView(words, ui.margins(w, side, wide ? 0 : 196, 28, 0));
-        top.addView(hero, ui.box(-1, wide ? 236 : -2));
+        // Upright the words stand on the lower part of the picture.
+        FrameLayout.LayoutParams w = new FrameLayout.LayoutParams(wide ? ui.dp(330) : -1, -2, wide ? Gravity.CENTER_VERTICAL : Gravity.BOTTOM);
+        hero.addView(words, ui.margins(w, side, 0, 28, 0));
+        top.addView(hero, ui.box(-1, wide ? 236 : 430));
         shelves = ui.column();
         top.addView(shelves);
         top.addView(head("All films"));
@@ -190,11 +195,24 @@ final class FilmsScreen {
         why.setGravity(Gravity.CENTER);
         empty.addView(why, ui.margins(ui.box(-2, -2), 40, 16, 40, 0));
         view.addView(empty, Ui.fill());
+
+        // Whatever is pushed up behind the clock is darkened there.
+        clock = new View(app);
+        clock.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0xd90d090a, 0x990d090a, 0}));
+        view.addView(clock, new FrameLayout.LayoutParams(-1, 0, Gravity.TOP));
+    }
+
+    /** How far the clock's bar reaches down; the page begins behind it. */
+    void above(int n) {
+        int high = n == 0 ? 0 : n + ui.dp(12);
+        if (clock.getLayoutParams().height == high) return;
+        clock.getLayoutParams().height = high;
+        clock.requestLayout();
     }
 
     private View head(String name) {
         TextView t = ui.text(name, 19, Ui.INK, ui.strong, 1);
-        t.setPadding(ui.dp(side), ui.dp(26), ui.dp(28), ui.dp(12));
+        t.setPadding(ui.dp(side), ui.dp(24), ui.dp(28), ui.dp(12));
         return t;
     }
 
@@ -204,28 +222,106 @@ final class FilmsScreen {
         why.setText(m.isNull("folder") ? "Choose a film folder in Red Deck on the PC" : "No films in \"" + m.optString("folder") + "\"");
         shelves.removeAllViews();
         onShelves.clear();
-        for (Shelves.Shelf s : all.rows) {
-            shelves.addView(head(s.name));
-            LinearLayout l = ui.row();
-            l.setPadding(ui.dp(side), 0, ui.dp(28), 0);
-            for (JSONObject f : s.films) {
-                Card c = new Card(s.begun);
-                c.set(f);
-                onShelves.add(c);
-                l.addView(c.view, ui.margins(ui.box(s.begun ? 208 : 112, -2), 0, 0, 12, 0));
+        piled.clear();
+        for (Shelves.Shelf s : all.rows) shelf(s.name, s.films);
+        if (!all.groups.isEmpty()) {
+            shelves.addView(head("Collections"));
+            int beside = wide ? 2 : 1;
+            for (int i = 0; i < all.groups.size(); i += beside) {
+                LinearLayout l = ui.row();
+                for (int k = 0; k < beside; k++) {
+                    View v = i + k < all.groups.size() ? group(all.groups.get(i + k)) : new Space(app);
+                    l.addView(v, ui.margins(new LinearLayout.LayoutParams(0, ui.dp(94), 1), k == 0 ? 0 : 12, 0, 0, 0));
+                }
+                shelves.addView(l, ui.margins(ui.box(-1, -2), side, 0, 28, 12));
             }
-            HorizontalScrollView h = new HorizontalScrollView(app);
-            h.setHorizontalScrollBarEnabled(false);
-            h.addView(l);
-            shelves.addView(h);
         }
+        if (!all.coming.isEmpty()) shelf("Still downloading", all.coming);
         refresh();
+    }
+
+    private void shelf(String name, List<JSONObject> films) {
+        shelves.addView(head(name));
+        LinearLayout l = ui.row();
+        l.setPadding(ui.dp(side), 0, ui.dp(16), 0);
+        for (JSONObject f : films) {
+            Card c = new Card();
+            c.set(f);
+            onShelves.add(c);
+            l.addView(c.view, ui.margins(ui.box(212, -2), 0, 0, 12, 0));
+        }
+        HorizontalScrollView h = new HorizontalScrollView(app);
+        h.setHorizontalScrollBarEnabled(false);
+        h.addView(l);
+        shelves.addView(h);
+    }
+
+    /** Films that belong together: the first ones as a small pile, and how many there are. */
+    private View group(Shelves.Shelf s) {
+        LinearLayout l = ui.row();
+        l.setPadding(ui.dp(12), 0, ui.dp(14), 0);
+        String many = s.films.size() + " films";
+        ui.press(l, 0xff1f1719, 22, s.name + ", " + many, v -> together(s));
+        FrameLayout pile = new FrameLayout(app);
+        for (int i = Math.min(3, s.films.size()) - 1; i >= 0; i--) {
+            FrameLayout leaf = new FrameLayout(app);
+            leaf.setBackground(ui.round(0xff1f1719, 14));
+            int p = ui.dp(2);
+            leaf.setPadding(p, p, p, p);
+            Cover c = new Cover(app, ui.dp(12), false);
+            c.setAlpha(1 - i * .3f);
+            leaf.addView(c, Ui.fill());
+            piled.put(c, s.films.get(i));
+            FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(ui.dp(124 - i * 14), ui.dp(70 - i * 8), Gravity.CENTER_VERTICAL);
+            at.leftMargin = ui.dp(i * 28);
+            pile.addView(leaf, at);
+        }
+        l.addView(pile, ui.box(156, 70));
+        LinearLayout words = ui.column();
+        words.addView(ui.text(s.name, 18, Ui.INK, ui.strong, 2));
+        words.addView(ui.text(many, 13, Ui.SOFT, ui.normal, 1), ui.margins(ui.box(-2, -2), 0, 4, 0, 0));
+        l.addView(words, ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 12, 0, 4, 0));
+        ImageView go = new ImageView(app);
+        go.setImageResource(R.drawable.ic_go);
+        go.setImageTintList(ColorStateList.valueOf(Ui.FAINT));
+        l.addView(go, ui.box(22, 22));
+        return l;
+    }
+
+    private void together(Shelves.Shelf s) {
+        Sheet t = new Sheet(ui, s.name, R.drawable.ic_film);
+        for (JSONObject f : s.films) {
+            LinearLayout l = ui.row();
+            l.setPadding(ui.dp(6), 0, ui.dp(6), 0);
+            ui.press(l, 0, 18, f.optString("title"), v -> {
+                t.close();
+                open(f);
+            });
+            Cover c = new Cover(app, ui.dp(12), false);
+            piled.put(c, f);
+            picture(c, f);
+            l.addView(c, ui.box(112, 63));
+            LinearLayout words = ui.column();
+            words.addView(ui.text(f.optString("title"), 17, Ui.INK, ui.medium, 2));
+            words.addView(ui.text(f.optLong("at") > 0 && f.optLong("dur") > 0 ? left(f) : about(f, true), 13, Ui.SOFT, ui.normal, 1), ui.margins(ui.box(-1, -2), 0, 4, 0, 0));
+            l.addView(words, ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 14, 0, 0, 0));
+            t.body.addView(l, ui.margins(ui.box(-1, 75), 0, 2, 0, 2));
+        }
+        t.show();
+    }
+
+    private void picture(Cover c, JSONObject f) {
+        c.plain(Ui.siteColor(f.optString("title")));
+        c.set(app.picture(f.optString("id")), null, sign);
+        long at = f.optLong("at"), dur = f.optLong("dur");
+        c.seen(at > 0 && dur > 0 ? (float) at / dur : -1, Ui.RED);
     }
 
     void refresh() {
         Ui.show(empty, all.first == null);
         Ui.show(top, all.first != null);
         for (Card c : onShelves) c.set(c.film);
+        for (Map.Entry<Cover, JSONObject> e : piled.entrySet()) picture(e.getKey(), e.getValue());
         rows.notifyDataSetChanged();
         if (all.first != null) hero(all.first);
     }
@@ -233,15 +329,16 @@ final class FilmsScreen {
     private void hero(JSONObject f) {
         String id = f.optString("id");
         long at = f.optLong("at"), dur = f.optLong("dur");
-        heroPicture.set(app.picture(id), Ui.siteColor(f.optString("title")));
+        Bitmap b = app.picture(id);
+        heroPicture.set(b, Ui.siteColor(f.optString("title")));
         heroPicture.setContentDescription(f.optString("title"));
         heroTitle.setText(f.optString("title"));
         String s = about(f, true);
-        heroAbout.setText(at > 0 && dur > 0 ? (s.isEmpty() ? "" : about(f, false) + " \u00b7 ") + Ui.minutes(dur - at) + " left" : s);
+        heroAbout.setText(at > 0 && dur > 0 ? (about(f, false).isEmpty() ? "" : about(f, false) + " \u00b7 ") + left(f) : s);
         Ui.show(heroLine, at > 0 && dur > 0);
         heroLine.line(dur > 0 ? (float) at / dur : 0);
         heroKeys.removeAllViews();
-        keys(heroKeys, f, Ui.INK, 56, () -> {});
+        keys(heroKeys, f, b == null ? Ui.INK : Ui.accent(b), 56, () -> {});
     }
 
     /** Play, or go on from where it was left, and then also play from the start. */
@@ -268,6 +365,10 @@ final class FilmsScreen {
         l.addView(again, ui.margins(ui.box(high, high), 12, 0, 0, 0));
     }
 
+    private static String left(JSONObject f) {
+        return Ui.minutes(f.optLong("dur") - f.optLong("at")) + " left";
+    }
+
     static String about(JSONObject f, boolean length) {
         List<String> s = new ArrayList<>();
         if (f.optBoolean("part")) s.add("Still downloading");
@@ -281,12 +382,12 @@ final class FilmsScreen {
         if (f == null) return;
         Bitmap b = app.picture(f.optString("id"));
         Sheet s = new Sheet(ui, f.optString("title"), R.drawable.ic_film);
-        Card c = new Card(true);
+        Card c = new Card();
         c.set(f);
         c.view.setClickable(false);
         c.view.setFocusable(false);
-        Ui.show(c.title, b == null); // it stands in the head already
-        Ui.show(c.shade, b == null);
+        Ui.show(c.title, false); // it stands in the head already
+        Ui.show(c.under, false);
         TextView about = ui.text(about(f, true), 15, Ui.SOFT, ui.normal, 1);
         LinearLayout to = s.body, l = ui.row();
         if (wide) { // little height: the picture stands beside the rest

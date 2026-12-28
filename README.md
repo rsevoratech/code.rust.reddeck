@@ -3,10 +3,12 @@
 An old Android phone as a control deck for a Windows PC. Four screens:
 
 - **Shortcuts** - tiles for web pages and apps. A tap goes to the open tab or window, or opens it where there is none.
-  On top the **magic remote**: hold the pad and point the phone, or slide, to move the PC's pointer.
+  On top the **magic remote**: hold the pad and point the phone, or slide, to move the PC's pointer; two fingers zoom.
+  The lock beside the heading locks the PC, as Windows and L do.
 - **Playing** - VLC (up to 200 % loud), Spotify, Edge, Chrome and every other player Windows knows.
 - **Apps and tabs** - open windows, apps pinned to the taskbar, and the tabs of Edge and Chrome, to show, refresh or close.
-- **Films** - a folder of films (first D:\Movies, else Videos), with the places where VLC left them, sorted into shelves.
+- **Films** - a folder of films (first D:\Movies, else Videos), with the places where VLC left them, sorted into shelves;
+  films that belong together are one card.
   One that is still being downloaded has a shelf of its own until all of it is there; samples are left out.
 
 - `pc/` – the PC program, Rust. Build: `cargo build --release` in `pc`.
@@ -47,7 +49,9 @@ from the browser's address bar, kept only in memory, and never leaves the PC.
   Apps, windows, tabs, shortcuts and films are named only by an id from the last list the PC sent. Commands, file
   names, web addresses and free text are not among them.
 - The magic remote (`hand.rs`) can click anything, so it is off until it is switched on in the PC program's window, and
-  off again after "Forget phones". It has no keys and no text, and Windows keeps it out of its administrator questions.
+  off again after "Forget phones". It has no text and no key but Ctrl while it zooms, and Windows keeps it out of its administrator questions.
+- The phone can lock the PC but not unlock it. That would need the Windows password kept here, and the phone would be
+  the key to everything.
 - Only the user of the PC writes shortcuts (`tiles.rs`). Only https:// addresses are opened, and the phone never gets them.
 - Private browser windows (InPrivate, Incognito) send neither their tabs nor their title.
 - Without the firewall rule the program listens only on this PC itself (enough for a USB cable).
@@ -63,6 +67,9 @@ from the browser's address bar, kept only in memory, and never leaves the PC.
   shows that screen, and never the web page itself.
 - The icon is drawn in `pc/build.rs` (for the program file) and `phone/res/drawable/icon_front.xml`, in the same units.
 - Film pictures are made once by a hidden VLC at the lowest priority and kept in `%LOCALAPPDATA%\Red Deck\pictures`.
+  Up to six moments of a film are compared (`still.rs`): light, contrast, and whether there is a face, which Windows finds
+  on this PC. A poster.jpg, folder.jpg or cover.jpg beside a film goes first. Where the face is stands in the JPEG's
+  comment, so that no card cuts it off.
   This waits while VLC plays or while less than 330 MB (4K) or 160 MB of memory are free.
 
 ## Parts by others
