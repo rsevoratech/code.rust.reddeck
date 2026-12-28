@@ -19,7 +19,7 @@ try {
     $mine += [Hidden]::Start("`"$env:ProgramFiles\VideoLAN\VLC\vlc.exe`" -I dummy --dummy-quiet --no-one-instance --ignore-config --extraintf http --http-host 127.0.0.1 --http-port 48815 --http-password test-only --aout directsound --loop `"$tmp\silence.wav`"")
     # Windows lists a player only when it runs on the normal desktop; it has no window.
     $mine += (Start-Process -PassThru -WindowStyle Hidden powershell.exe -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSScriptRoot\player.ps1`"", "`"$tmp\silence.wav`"").Id
-    $deck = [Hidden]::Start("`"$Exe`" --port 48811 --dir `"$tmp\data`" --vlcrc `"$tmp\vlcrc`" --films `"$tmp\films`" --pair-file `"$tmp\qr.txt`""); $mine += $deck
+    $deck = [Hidden]::Start("`"$Exe`" --port 48811 --dir `"$tmp\data`" --vlcrc `"$tmp\vlcrc`" --films `"$tmp\films`" --only powershell.exe --hand `"$tmp\hand.txt`" --pair-file `"$tmp\qr.txt`""); $mine += $deck
     for ($i = 0; $i -lt 50 -and -not (Test-Path "$tmp\qr.txt"); $i++) { Start-Sleep -Milliseconds 200 }
     Start-Sleep 2
     & "$jdk\bin\java.exe" -Xmx64m "-Djdk.tls.client.protocols=$Tls" -cp "$tmp;$root\.tools\dl\json-test.jar" com.rsevora.reddeck.TestPhone "$tmp\qr.txt" $deck

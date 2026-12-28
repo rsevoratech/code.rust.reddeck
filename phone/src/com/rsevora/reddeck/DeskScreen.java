@@ -268,6 +268,7 @@ final class DeskScreen {
             if (browsers.size() > 1) lines.add(b); // else the heading says it all
             List<JSONObject> t = list(b, "tabs");
             n += t.size();
+            Shelves.tabs(t);
             lines.addAll(t);
         }
         many.setText(String.valueOf(n));

@@ -365,8 +365,9 @@ final class FilmsScreen {
         l.addView(again, ui.margins(ui.box(high, high), 12, 0, 0, 0));
     }
 
-    private static String left(JSONObject f) {
-        return Ui.minutes(f.optLong("dur") - f.optLong("at")) + " left";
+    static String left(JSONObject f) {
+        long dur = f.optLong("dur"), at = f.optLong("at");
+        return dur > 0 ? Ui.minutes(dur - at) + " left" : "Seen up to " + Ui.clock(at); // Windows cannot tell every length
     }
 
     static String about(JSONObject f, boolean length) {

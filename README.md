@@ -4,7 +4,8 @@ An old Android phone as a control deck for a Windows PC. Four screens:
 
 - **Shortcuts** - what plays now, then web pages and apps as icons. A tap goes to the open tab or window, or opens it
   where there is none. The **magic remote** turns the whole screen into a pad: hold it and point the phone, or slide, to
-  move the PC's pointer; two fingers zoom. **Lock**, held for a moment, locks the PC, as Windows and L do.
+  move the PC's pointer; two fingers zoom. **Lock**, held for a moment, locks the PC, as Windows and L do, and pauses
+  what plays. When nothing plays, the last film waits there to be gone on with.
 - **Playing** - VLC (up to 200 % loud), Spotify, Edge, Chrome and every other player Windows knows.
 - **Apps and tabs** - small pictures of the open windows, the tabs of Edge and Chrome to show, refresh or close, and the
   apps pinned to the taskbar.

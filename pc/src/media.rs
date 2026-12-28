@@ -209,6 +209,9 @@ impl Playing {
     pub fn toggle(&self) {
         wait(self.session.TryTogglePlayPauseAsync());
     }
+    pub fn pause(&self) {
+        wait(self.session.TryPauseAsync());
+    }
     pub fn next(&self) {
         wait(self.session.TrySkipNextAsync());
     }

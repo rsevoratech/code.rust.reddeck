@@ -36,6 +36,9 @@ final class TilesScreen {
     private JSONArray tiles = new JSONArray();
     /** Whether the PC lets this phone move its pointer; null from a PC that does not know of it. */
     private Boolean remote;
+    private final Again again;
+    /** The film that was left in the middle, or null. */
+    private JSONObject film, plays;
     private String shape = "";
 
     TilesScreen(MainActivity app, Ui ui, boolean wide) {
@@ -47,6 +50,7 @@ final class TilesScreen {
         now = new Now();
         two = ui.row();
         grid = ui.column();
+        again = new Again();
         none = ui.text("Press \"Shortcuts\" in Red Deck on the PC to add pages and apps here", 17, Ui.SOFT, ui.normal, 3);
         ScrollView s = new ScrollView(app);
         s.setVerticalScrollBarEnabled(false);
@@ -71,19 +75,25 @@ final class TilesScreen {
         }
         all.addView(grid);
         all.addView(none, ui.margins(ui.box(-1, -2), 8, 12, 8, 0));
+        all.addView(again.view, ui.margins(ui.box(-1, 70), 0, 2, 0, 0));
         Ui.show(none, false);
     }
 
     void set(JSONObject m) {
         JSONArray a = m.optJSONArray("tiles");
         tiles = a == null ? new JSONArray() : a;
-        remote = m.has("remote") ? (Boolean) m.optBoolean("remote") : null;
+        remote = app.hasRemote();
         Ui.show(none, tiles.length() == 0);
         refresh();
     }
 
-    void playing(JSONObject p) {
+    /** What plays or was paused, and the film that can be gone on with. */
+    void playing(JSONObject p, JSONObject last, boolean quiet) {
+        plays = p;
+        film = last;
         now.set(p);
+        // With a player there, even a paused one, the large card is its own; the film gets a line below the shortcuts.
+        again.set(p != null && quiet && last != null && !last.optString("id").equals(p.optString("film")) ? last : null);
     }
 
     /** Built again only when something in it changed. */
@@ -127,10 +137,7 @@ final class TilesScreen {
 
     private View remote() {
         LinearLayout l = ui.column();
-        ui.press(l, remote ? Ui.RED : Ui.GLASS, 26, "Magic remote", v -> {
-            if (remote) app.go(MainActivity.REMOTE);
-            else app.toast("First switch it on in Red Deck on the PC", R.drawable.ic_warn);
-        });
+        ui.press(l, remote ? Ui.RED : Ui.GLASS, 26, "Magic remote", v -> app.remote());
         fill(l, R.drawable.ic_remote, "Magic remote", remote ? null : "Off", remote ? Ui.ON_LIGHT : Ui.INK);
         return l;
     }
@@ -257,7 +264,43 @@ final class TilesScreen {
         return l;
     }
 
-    /** What plays now, with its picture; a tap goes to its page. */
+    /** One line to go on with the last film while something else is paused. */
+    private final class Again {
+        final LinearLayout view = ui.row();
+        private final Cover cover = new Cover(app, ui.dp(12), false);
+        private final TextView title = ui.text("", 16, Ui.INK, ui.strong, 1), under = ui.text("", 13, Ui.SOFT, ui.normal, 1);
+
+        Again() {
+            ui.press(view, Ui.GLASS, 24, "Continue the last film", v -> goOn());
+            view.setGravity(Gravity.CENTER_VERTICAL);
+            view.setPadding(ui.dp(12), 0, ui.dp(18), 0);
+            view.addView(cover, ui.box(84, 47));
+            LinearLayout words = ui.column();
+            words.addView(title);
+            words.addView(under, ui.margins(ui.box(-1, -2), 0, 3, 0, 0));
+            view.addView(words, ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 14, 0, 12, 0));
+            ImageView i = new ImageView(app);
+            i.setImageResource(R.drawable.ic_play);
+            i.setImageTintList(ColorStateList.valueOf(Ui.INK));
+            view.addView(i, ui.box(28, 28));
+            Ui.show(view, false);
+        }
+
+        void set(JSONObject f) {
+            Ui.show(view, f != null);
+            if (f == null) return;
+            cover.set(app.picture(f.optString("id")), null, null);
+            cover.seen(f.optLong("dur") > 0 ? (float) f.optLong("at") / f.optLong("dur") : -1, Ui.RED);
+            title.setText(f.optString("title"));
+            under.setText(FilmsScreen.left(f));
+        }
+    }
+
+    private void goOn() {
+        if (film != null) app.open(film.optString("id"), film.optLong("at"));
+    }
+
+    /** What plays now, with its picture; a tap goes to its page. When nothing does, the film that was left in the middle. */
     private final class Now {
         final FrameLayout view = new FrameLayout(app);
         private final Cover cover = new Cover(app, ui.dp(28), false), line = new Cover(app, 0, false);
@@ -269,7 +312,7 @@ final class TilesScreen {
         private final ImageView sign = new ImageView(app);
 
         Now() {
-            ui.press(view, Ui.GLASS, 28, "Playing now", v -> app.go(MainActivity.PLAYING));
+            ui.press(view, Ui.GLASS, 28, "Playing now", v -> app.go(plays != null ? MainActivity.PLAYING : MainActivity.FILMS));
             view.addView(cover, Ui.fill());
             GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0, 0x590d090a, 0xe60d090a});
             g.setCornerRadius(ui.dp(28));
@@ -282,7 +325,10 @@ final class TilesScreen {
             text.addView(title);
             text.addView(under, ui.margins(ui.box(-1, -2), 0, 5, 0, 0));
             row.addView(text, ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 0, 0, 14, 0));
-            play = ui.button(R.drawable.ic_play, "Play", 56, 28, Ui.RED, Ui.ON_LIGHT, v -> app.toggle());
+            play = ui.button(R.drawable.ic_play, "Play", 56, 28, Ui.RED, Ui.ON_LIGHT, v -> {
+                if (plays != null) app.toggle();
+                else goOn();
+            });
             row.addView(play, ui.box(56, 56));
             words.addView(row);
             words.addView(line, ui.margins(ui.box(-1, 4), 0, 14, 0, 0));
@@ -299,12 +345,28 @@ final class TilesScreen {
         }
 
         void set(JSONObject p) {
-            // Upright the rest moves up when nothing plays; sideways the place stays.
-            Ui.show(view, wide || p != null);
-            Ui.show(words, p != null);
-            Ui.show(quiet, p == null);
+            // Upright the rest moves up when there is nothing at all; sideways the place stays.
+            boolean any = p != null || film != null;
+            Ui.show(view, wide || any);
+            Ui.show(words, any);
+            Ui.show(quiet, !any);
             Ui.show(sign, p != null);
-            view.setClickable(p != null);
+            view.setClickable(any);
+            view.setContentDescription(p != null ? "Playing now" : any ? "Last film" : null);
+            if (p == null && any) {
+                Bitmap b = app.picture(film.optString("id"));
+                Ui.show(cover, b != null);
+                Ui.show(shade, b != null);
+                cover.set(b, null, null);
+                title.setText(film.optString("title"));
+                under.setText(FilmsScreen.left(film));
+                Ui.show(line, film.optLong("dur") > 0);
+                line.line((float) film.optLong("at") / Math.max(1, film.optLong("dur")));
+                play.setImageResource(R.drawable.ic_play);
+                play.setContentDescription("Continue the last film");
+                Ui.color(play, Ui.RED);
+                return;
+            }
             if (p == null) {
                 Ui.show(cover, false);
                 Ui.show(shade, false);

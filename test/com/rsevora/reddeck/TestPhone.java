@@ -155,6 +155,16 @@ public final class TestPhone {
         check("the Windows player is listed", p.until("powershell", 9000, x -> x.getLong("dur") > 100000) >= 0);
         if (p.player("vlc") != null) controls(p, "vlc");
         if (p.player("powershell") != null) controls(p, "powershell");
+        // The test build only writes down that it would lock, and pauses only the players of this test.
+        p.link.lock();
+        check("locking pauses VLC", p.until("vlc", 4000, x -> !x.getBoolean("on")) >= 0);
+        check("and every other player", p.until("powershell", 4000, x -> !x.getBoolean("on")) >= 0);
+        p.link.lock();
+        check("one that is paused stays so", p.until("vlc", 1500, x -> x.getBoolean("on")) < 0 && !p.player("powershell").getBoolean("on"));
+        p.link.send("vlc", "toggle", null);
+        check("VLC can go on", p.until("vlc", 4000, x -> x.getBoolean("on")) >= 0);
+        p.link.send(p.player("powershell").getString("id"), "toggle", null);
+        check("and the other player", p.until("powershell", 4000, x -> x.getBoolean("on")) >= 0);
         JSONArray tracks = p.player("vlc").getJSONArray("audio");
         check("VLC's audio track is listed", tracks.length() == 1);
         if (tracks.length() == 1) {
@@ -178,6 +188,8 @@ public final class TestPhone {
         check("coming back with the key", "in".equals(again.word(8000)));
         check("the old connection ends", "lost".equals(p.word(3000)));
         p.link.stop();
+
+        check("what comes after a goodbye does not keep the PC busy", goodbye(pc.port + 1));
 
         // Strangers: silence, noise, and more connections than allowed.
         long from = System.currentTimeMillis();
@@ -208,6 +220,25 @@ public final class TestPhone {
         again.link.stop();
         System.out.println(bad == 0 ? "ALL GOOD" : bad + " WRONG");
         System.exit(bad);
+    }
+
+    /** Ends the encrypted part, then sends one more byte. The PC has to hang up instead of looking at it for ever. */
+    static boolean goodbye(int port) throws Exception {
+        javax.net.ssl.SSLContext c = javax.net.ssl.SSLContext.getInstance("TLS");
+        c.init(null, new javax.net.ssl.TrustManager[] {new javax.net.ssl.X509TrustManager() {
+            public void checkClientTrusted(java.security.cert.X509Certificate[] x, String s) { }
+            public void checkServerTrusted(java.security.cert.X509Certificate[] x, String s) { }
+            public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }
+        }}, null);
+        try (Socket raw = new Socket("127.0.0.1", port)) {
+            raw.setSoTimeout(3000);
+            javax.net.ssl.SSLSocket s = (javax.net.ssl.SSLSocket) c.getSocketFactory().createSocket(raw, "127.0.0.1", port, false);
+            s.startHandshake();
+            s.shutdownOutput();
+            Thread.sleep(300);
+            raw.getOutputStream().write(1);
+            return ended(raw);
+        }
     }
 
     static java.time.Duration cpu(long pid) {

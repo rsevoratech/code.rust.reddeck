@@ -185,7 +185,9 @@ pub fn name(stem: &str) -> (String, Option<u16>, &'static str) {
 
 /// Where VLC says each file was left, in milliseconds, with the lower-case file name, the last one first.
 fn left_at() -> Vec<(String, i64)> {
-    let text = std::env::var_os("APPDATA").and_then(|a| std::fs::read(PathBuf::from(a).join("vlc\\vlc-qt-interface.ini")).ok());
+    let test = crate::test_arg("--vlcrc").map(|f| PathBuf::from(f).with_file_name("vlc-qt-interface.ini"));
+    let file = test.or_else(|| Some(PathBuf::from(std::env::var_os("APPDATA")?).join("vlc\\vlc-qt-interface.ini")));
+    let text = file.and_then(|f| std::fs::read(f).ok());
     recent(&String::from_utf8_lossy(&text.unwrap_or_default()))
 }
 

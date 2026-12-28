@@ -39,7 +39,7 @@ final class PlayingScreen {
     private final TextView title, by, now, length, hint, bubble;
     private final View times;
     private final Slide seek, volume;
-    private final ImageView play, prev, next, back, skip, subs, audio, full;
+    private final ImageView play, prev, next, back, skip, subs, audio, full, remote;
     private final Drawable note;
     private long volumeAt;
     /** The loudest this player can be: 100, or 200 with VLC. */
@@ -157,6 +157,7 @@ final class PlayingScreen {
         subs = tool(R.drawable.ic_subs, "Subtitles", v -> pick("subs", "Subtitles", true));
         audio = tool(R.drawable.ic_note, "Audio track", v -> pick("audio", "Audio track", false));
         full = tool(R.drawable.ic_full, "Full screen", v -> app.act("full", null));
+        remote = tool(R.drawable.ic_remote, "Magic remote", v -> app.remote());
         body.addView(tools, ui.box(-1, wide ? 44 : 50));
         hint = ui.text("Position and subtitles work after VLC is closed and opened once.", 13, Ui.SOFT, ui.normal, 2);
         hint.setGravity(Gravity.CENTER);
@@ -320,7 +321,10 @@ final class PlayingScreen {
         Ui.show(audio, any(p, "audio"));
         Ui.show(full, !p.isNull("full"));
         full.setImageResource(p.optBoolean("full") ? R.drawable.ic_small : R.drawable.ic_full);
-        Ui.show(tools, any(p, "subs") || any(p, "audio") || !p.isNull("full"));
+        Boolean hand = app.hasRemote();
+        Ui.show(remote, hand != null);
+        remote.setAlpha(hand != null && hand ? 1 : .45f);
+        Ui.show(tools, hand != null || any(p, "subs") || any(p, "audio") || !p.isNull("full"));
         Ui.show(volume, !p.isNull("vol"));
         Ui.show(hint, p.optBoolean("basic"));
         if (SystemClock.elapsedRealtime() - volumeAt > 1200) {

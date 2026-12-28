@@ -21,6 +21,8 @@ pub enum Ev {
     /// Something was started here; look now instead of at the next turn.
     Look,
     Do(Act),
+    /// The PC was locked: whatever plays is paused.
+    Hush,
 }
 
 /// The complete list of things a phone may do in this version.
@@ -266,7 +268,7 @@ impl Hub {
             std::thread::sleep(Duration::from_millis(40));
         }
         evs.extend(rx.try_iter().take(200));
-        let (mut joined, mut full, mut sessions) = (vec![], self.media.is_none(), false);
+        let (mut joined, mut full, mut sessions, mut hush) = (vec![], self.media.is_none(), false, false);
         let mut acts: Vec<Act> = vec![];
         for e in evs {
             match e {
@@ -274,6 +276,7 @@ impl Hub {
                 Ev::Left => {}
                 Ev::Sessions => sessions = true,
                 Ev::Changed | Ev::Look => full = true,
+                Ev::Hush => hush = true,
                 Ev::Do(a) => {
                     // While a slider moves only its last place matters.
                     if let (Some(l), What::Volume(_) | What::Seek(_)) = (acts.last_mut(), a.what)
@@ -298,9 +301,33 @@ impl Hub {
         for a in &acts {
             self.act(a);
         }
+        if hush {
+            self.hush();
+            full = true;
+        }
         // After a tap the answer has to be right at once, not a few seconds later.
         let fresh = full || sessions || !joined.is_empty() || acts.iter().any(|a| a.player != VLC);
         self.refresh(&joined, fresh);
+    }
+
+    /// Pauses what plays at this moment and leaves the rest as it is.
+    fn hush(&mut self) {
+        self.refresh(&[], true);
+        // A test pauses only what it started, never what the user listens to.
+        let test = crate::test_arg("--hand").is_some();
+        let mine = !test || crate::test_arg("--only").is_some();
+        for (_, p) in self.others.iter().filter(|o| o.1.playing && mine) {
+            if let Some(s) = self.media.iter().flat_map(|m| &m.list).find(|s| s.id == p.id) {
+                s.pause();
+            }
+        }
+        if self.players.iter().any(|p| p.id == VLC && p.playing) {
+            if self.vlc.state.is_some() {
+                self.vlc.refresh(Some(vlc::Cmd::Pause));
+            } else if !test {
+                self.vlc.refresh(Some(vlc::Cmd::Toggle));
+            }
+        }
     }
 
     fn act(&mut self, a: &Act) {
@@ -348,7 +375,8 @@ impl Hub {
         if full {
             self.others_at = Instant::now();
             // Newer VLC versions also tell Windows; one VLC is enough.
-            let list = self.media.iter().flat_map(|m| &m.list).filter(|s| s.program != "vlc.exe");
+            let only = crate::test_arg("--only"); // a test leaves the players of the user alone
+            let list = self.media.iter().flat_map(|m| &m.list).filter(|s| s.program != "vlc.exe" && only.as_ref().is_none_or(|o| *o == s.program));
             self.others = list.filter_map(|s| Some((s.program.clone(), s.player()?))).collect();
         }
         let passed = self.others_at.elapsed().as_millis() as i64;

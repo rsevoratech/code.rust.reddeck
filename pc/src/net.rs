@@ -110,7 +110,9 @@ impl Lines {
             let mut tls = tls.lock().unwrap();
             let mut left = &raw[..n];
             while !left.is_empty() {
-                tls.read_tls(&mut left)?;
+                if tls.read_tls(&mut left)? == 0 {
+                    return Err(bad("closed")); // it said goodbye; what it sends after that is never read
+                }
                 let state = tls.process_new_packets();
                 write_out(sock, &mut tls)?; // also carries the reason for a refusal
                 let have = state.map_err(bad)?.plaintext_bytes_to_read();
@@ -244,7 +246,9 @@ fn serve(app: Arc<App>, sock: TcpStream, config: Arc<rustls::ServerConfig>) -> i
                 _ => me.send("{\"t\":\"note\",\"s\":\"Magic remote is off on the PC\"}"),
             },
             Some("lock") => {
-                if !crate::system::lock() {
+                if crate::system::lock() {
+                    let _ = app.hub.send(Ev::Hush);
+                } else {
                     me.send("{\"t\":\"note\",\"s\":\"Windows did not lock the PC\"}");
                 }
             }

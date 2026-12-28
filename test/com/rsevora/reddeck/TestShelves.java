@@ -15,6 +15,8 @@ final class TestShelves {
         JSONArray a = new JSONArray().put(film("Rocky II", 1979, 0, null)).put(film("Zeta", 2020, 50, 1)).put(film("Rocky", 1976, 70, 0)).put(film("beta", 2001, 0, null));
         Shelves s = new Shelves(a);
         TestPhone.check("the last one seen is on top", s.first.getString("title").equals("Rocky"));
+        TestPhone.check("only a film left in the middle is gone on with", s.last() == s.first && new Shelves(new JSONArray().put(film("Beta", 2020, 0, null))).last() == null
+                && new Shelves(new JSONArray().put(film("Beta", 2020, 9, 0).put("part", true))).last() == null && new Shelves(null).last() == null);
         TestPhone.check("shelves: " + s.rows.get(0).name + ", " + s.groups.get(0).name, s.rows.size() == 1 && s.groups.size() == 1 && s.rows.get(0).begun && s.rows.get(0).films.size() == 1
                 && s.groups.get(0).name.equals("Rocky") && s.groups.get(0).films.get(0).getInt("year") == 1976);
         TestPhone.check("all by name", s.all.get(0).getString("title").equals("beta") && s.all.size() == 4);
@@ -32,6 +34,12 @@ final class TestShelves {
         j[5] = 99; // says more than there is
         TestPhone.check("a picture tells where to look", eye[0] == .703f && eye[1] == .461f && none[0] == .5f && Eye.read(j)[0] == .5f);
         TestPhone.check("and no edge is ever seen", Eye.shift(100, 300, .7f, .5f) == -160 && Eye.shift(100, 300, .99f, .5f) == -200 && Eye.shift(100, 300, .01f, .5f) == 0 && Eye.shift(100, 100, .9f, .5f) == 0);
+        java.util.List<JSONObject> t = new java.util.ArrayList<>();
+        for (String n : new String[] {"a", "b", "on", "c", "sound"}) t.add(new JSONObject().put("n", n).put(n, true));
+        Shelves.tabs(t);
+        StringBuilder o = new StringBuilder();
+        for (JSONObject x : t) o.append(x.getString("n")).append(' ');
+        TestPhone.check("tabs: the one with sound, the one in view, the others as they were", o.toString().equals("sound on a b c "));
         TestPhone.check("nothing at all is no error", new Shelves(null).first == null);
     }
 }

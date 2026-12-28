@@ -66,17 +66,20 @@ public final class MainActivity extends Activity {
     private LinearLayout nav;
     private View foot;
     private final ImageView[] tabs = new ImageView[SCREENS];
-    private TextView ways;
-    private View waiting;
+    private TextView ways, hint;
+    private View waiting, retry;
+    /** The PC did not answer in any way. */
+    private boolean away;
     private String note;
     private ScanView scan;
     static final int TILES = 0, PLAYING = 1;
-    private static final int DESK = 2, FILMS = 3, SCREENS = 4;
+    static final int FILMS = 3;
+    private static final int DESK = 2, SCREENS = 4;
     /** The room the floating bar takes: from below when upright, from the left when sideways. */
     static final int UNDER = 100, SIDE = 92;
-    /** Reached from the shortcuts, so it has no button of its own along the edge. */
+    /** Reached from the shortcuts and from what plays, so it has no button of its own along the edge. */
     static final int REMOTE = 4;
-    private int screen = TILES;
+    private int screen = TILES, remoteFrom = TILES;
 
     private List<JSONObject> players = new ArrayList<>();
     private final Map<String, Bitmap> covers = new HashMap<>(), icons = new HashMap<>();
@@ -103,6 +106,8 @@ public final class MainActivity extends Activity {
     private boolean touching, waits;
     /** What the PC said last about films and apps; shown again after the phone is turned. */
     private JSONObject lastFilms, lastDesk;
+    /** The film that was left in the middle, or null. */
+    private JSONObject begun;
     private String chosen;
     private boolean byHand;
 
@@ -186,6 +191,7 @@ public final class MainActivity extends Activity {
     private void connect() {
         disconnect();
         tried.clear();
+        away = false;
         refresh();
         Link[] me = new Link[1];
         me[0] = link = new Link(pc, Build.MODEL, new Link.Listener() {
@@ -226,7 +232,7 @@ public final class MainActivity extends Activity {
             @Override
             public void lost() {
                 ui(() -> {
-                    connected = false;
+                    connected = away = false;
                     main.removeCallbacks(tick);
                     refresh();
                 });
@@ -240,6 +246,14 @@ public final class MainActivity extends Activity {
             @Override
             public void failed(String way, String why) {
                 ui(() -> way(way, why));
+            }
+
+            @Override
+            public void away() {
+                ui(() -> {
+                    away = true;
+                    refresh();
+                });
             }
 
             @Override
@@ -276,9 +290,14 @@ public final class MainActivity extends Activity {
         switch (m.optString("t")) {
             case "state":
                 JSONArray a = m.optJSONArray("players");
+                boolean film = film();
                 players = new ArrayList<>();
                 for (int i = 0; a != null && i < a.length(); i++) players.add(a.optJSONObject(i));
                 stateAt = SystemClock.elapsedRealtime();
+                // VLC writes down where it was when it closes, a moment after it is gone from the list.
+                if (film && !film()) main.postDelayed(() -> {
+                    if (connected && link != null) link.films();
+                }, 2500);
                 break;
             case "art":
                 covers.put(id, b);
@@ -310,10 +329,11 @@ public final class MainActivity extends Activity {
                 break;
             case "films":
                 lastFilms = m;
+                begun = new Shelves(m.optJSONArray("list")).last();
                 tidy(m.optJSONArray("list"));
                 if (touching) waits = true;
                 else if (films != null) films.set(m);
-                return;
+                break;
             default:
                 return;
         }
@@ -408,9 +428,38 @@ public final class MainActivity extends Activity {
         desk.set(lastDesk);
         tiles.set(lastDesk);
         if (screen == REMOTE && !lastDesk.optBoolean("remote")) {
-            go(TILES);
+            leaveRemote();
             toast("Magic remote was switched off on the PC", R.drawable.ic_warn);
         }
+    }
+
+    /** Whether the PC lets this phone move its pointer; null from a PC that does not know of it. */
+    Boolean hasRemote() {
+        return lastDesk != null && lastDesk.has("remote") ? (Boolean) lastDesk.optBoolean("remote") : null;
+    }
+
+    void remote() {
+        Boolean on = hasRemote();
+        if (on != null && on) go(REMOTE);
+        else {
+            if (link != null) link.desk(desk.tag()); // it may have been switched on just now
+            toast("First switch it on in Red Deck on the PC", R.drawable.ic_warn);
+        }
+    }
+
+    void leaveRemote() {
+        go(remoteFrom);
+    }
+
+    /** Whether a film from the library is open on the PC. */
+    private boolean film() {
+        for (JSONObject p : players) if (!p.optString("film").isEmpty()) return true;
+        return false;
+    }
+
+    private boolean quiet() {
+        for (JSONObject p : players) if (p.optBoolean("on")) return false;
+        return true;
     }
 
     // ---- what the screens ask ----
@@ -706,19 +755,20 @@ public final class MainActivity extends Activity {
         touching = false;
         int from = screen;
         screen = to;
+        if (to == REMOTE && from != REMOTE) remoteFrom = from;
         // A phone that is waved about must not turn its screen.
         if (to != DESK) forget();
         if (to == REMOTE || from == REMOTE) setRequestedOrientation(to == REMOTE ? ActivityInfo.SCREEN_ORIENTATION_LOCKED : ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
         refresh();
         for (int i = 0; i < SCREENS; i++) {
-            boolean on = i == (to == REMOTE ? TILES : to);
+            boolean on = i == (to == REMOTE ? remoteFrom : to);
             Ui.color(tabs[i], on ? Ui.INK : 0);
             tabs[i].setImageTintList(ColorStateList.valueOf(on ? Ui.ON_LIGHT : Ui.SOFT));
             tabs[i].setSelected(on);
         }
         if (from == to) return;
         if (connected && link != null) {
-            if (to == FILMS) link.films(); // where films were left may have changed
+            if (to == FILMS || to == TILES) link.films(); // where films were left may have changed
             if (to == DESK || to == TILES) link.desk(desk.tag());
         }
         View v = view(to);
@@ -751,13 +801,21 @@ public final class MainActivity extends Activity {
         backdrop.set(connected && screen == PLAYING && p != null && !PlayingScreen.fills(p, art(p)) ? art(p) : null);
         backdrop.glow(!connected);
         if (!connected) {
+            // While pairing it helps to see each way; later only what to do matters.
+            boolean pairing = pc == null || pc.code != null, other = tried.containsValue("that is another PC");
             StringBuilder s = new StringBuilder();
-            for (Map.Entry<String, String> w : tried.entrySet()) s.append(s.length() > 0 ? "\n" : "").append(w.getKey()).append(": ").append(w.getValue());
+            if (pairing) for (Map.Entry<String, String> w : tried.entrySet()) s.append(s.length() > 0 ? "\n" : "").append(w.getKey()).append(": ").append(w.getValue());
+            else s.append(!away ? "Looking for the PC" : other ? "Another PC answered instead" : "The PC is asleep or off");
             ways.setText(s);
+            ways.setTextColor(away && !pairing ? Ui.INK : Ui.SOFT);
+            hint.setText(pairing ? "Red Deck has to be open on the PC, and this phone on the same Wi-Fi."
+                    : "Once it is awake, this phone connects by itself. If it is awake already, open Red Deck there and put this phone on the same Wi-Fi.");
+            hint.setVisibility(pairing || away ? View.VISIBLE : View.INVISIBLE);
+            retry.setVisibility(away && !pairing ? View.VISIBLE : View.INVISIBLE);
             return;
         }
         playing.update(players, p);
-        tiles.playing(p);
+        tiles.playing(p, begun, quiet());
         // Films and the remote reach behind the system's bars.
         int left = page.getPaddingLeft(), top = page.getPaddingTop(), right = page.getPaddingRight(), bottom = page.getPaddingBottom(), clock = wide ? 0 : top;
         playing.edges(left, top, bottom);
@@ -782,12 +840,18 @@ public final class MainActivity extends Activity {
         l.setPadding(ui.dp(40), 0, ui.dp(40), 0);
         l.addView(new Pulse(this, ui), ui.box(wide ? 130 : 200, wide ? 130 : 200));
         l.addView(ui.text(pc == null || pc.code != null ? "Pairing" : pc.name, 26, Ui.INK, ui.strong, 1), ui.margins(ui.box(-2, -2), 0, 12, 0, 12));
-        ways = ui.text("", 15, Ui.SOFT, ui.normal, 6);
+        ways = ui.text("", 17, Ui.SOFT, ui.medium, 6);
         ways.setGravity(Gravity.CENTER);
         l.addView(ways);
-        TextView t = ui.text("Red Deck has to be open on the PC, and this phone on the same Wi-Fi.", 15, Ui.FAINT, ui.normal, 3);
+        hint = ui.text("", 15, Ui.SOFT, ui.normal, 4);
+        hint.setGravity(Gravity.CENTER);
+        l.addView(hint, ui.margins(ui.box(wide ? 460 : -1, -2), 0, 12, 0, 0));
+        TextView t = ui.text("Try again", 16, Ui.INK, ui.strong, 1);
         t.setGravity(Gravity.CENTER);
-        l.addView(t, ui.margins(ui.box(-2, -2), 0, 20, 0, 0));
+        t.setPadding(ui.dp(28), 0, ui.dp(28), 0);
+        ui.press(t, Ui.GLASS_ON, 26, "Try again", v -> connect());
+        retry = t;
+        l.addView(t, ui.margins(ui.box(-2, 52), 0, wide ? 16 : 28, 0, 0));
         return l;
     }
 
@@ -994,6 +1058,7 @@ public final class MainActivity extends Activity {
         if (scan != null) showStart(null);
         else if (playing == null || !connected) super.onBackPressed();
         else if (now - ui.draggedAt < 700) return; // a drag from the edge of the screen, which some phones take for Back
+        else if (screen == REMOTE) leaveRemote();
         else if (screen != TILES) go(TILES);
         else if (now - backAt < 2500) super.onBackPressed();
         else {

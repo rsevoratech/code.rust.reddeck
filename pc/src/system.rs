@@ -102,7 +102,7 @@ pub fn start_with_windows(file: Option<&Path>) {
     }
 }
 
-/// The same as Windows and L. What plays goes on, and can still be controlled.
+/// The same as Windows and L. The hub then pauses what plays; it can still be controlled.
 pub fn lock() -> bool {
     if let Some(f) = crate::test_arg("--hand") {
         use std::io::Write;

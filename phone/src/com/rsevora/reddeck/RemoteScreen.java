@@ -86,7 +86,7 @@ final class RemoteScreen {
         wheel.addView(w, new FrameLayout.LayoutParams(ui.dp(26), ui.dp(26), Gravity.CENTER));
         wheel.setOnTouchListener(new Wheel());
         over.addView(wheel, ui.margins(new FrameLayout.LayoutParams(ui.dp(54), ui.dp(wide ? 280 : 400), Gravity.END | (wide ? Gravity.CENTER_VERTICAL : Gravity.TOP)), 0, wide ? 0 : 120, 14, 0));
-        over.addView(ui.button(R.drawable.ic_back, "Back to the shortcuts", 50, 24, Ui.GLASS, Ui.INK, v -> app.go(MainActivity.TILES)),
+        over.addView(ui.button(R.drawable.ic_back, "Leave the remote", 50, 24, Ui.GLASS, Ui.INK, v -> app.leaveRemote()),
                 ui.margins(new FrameLayout.LayoutParams(ui.dp(50), ui.dp(50), Gravity.TOP | Gravity.START), 20, 12, 0, 0));
     }
 

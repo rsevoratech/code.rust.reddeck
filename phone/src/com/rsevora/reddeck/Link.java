@@ -83,6 +83,8 @@ final class Link {
         /** Told for every way tried, so the screen can say what is going on. */
         default void trying(String way) {}
         default void failed(String way, String why) {}
+        /** The PC answered in none of the ways. It is tried again all the time. */
+        default void away() {}
     }
 
     private static final int MAX_LINE = 2 * 1024 * 1024;
@@ -263,6 +265,7 @@ final class Link {
                 String ip = search();
                 if (ip != null && !ip.equals(pc.ip)) was = attempt(new InetSocketAddress(ip, pc.port));
             }
+            if (!was && !stopped) out.away();
             wait = was ? 500 : Math.min(wait * 2, 8000);
             try {
                 Thread.sleep(wait);

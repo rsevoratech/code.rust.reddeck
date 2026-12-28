@@ -137,6 +137,7 @@ pub fn current_link() -> Option<Link> {
 #[derive(Clone, Copy)]
 pub enum Cmd {
     Toggle,
+    Pause,
     Prev,
     Next,
     Full,
@@ -150,6 +151,7 @@ impl Cmd {
     fn query(self) -> String {
         match self {
             Cmd::Toggle => "pl_pause".into(),
+            Cmd::Pause => "pl_forcepause".into(), // leaves a paused one paused
             Cmd::Prev => "pl_previous".into(),
             Cmd::Next => "pl_next".into(),
             Cmd::Full => "fullscreen".into(),

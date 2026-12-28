@@ -82,16 +82,18 @@ try {
     # A download that is not finished: full size, nothing in it yet.
     $half = "$tmp\films\Half.Film.2022.1080p.mkv"; $s = [IO.File]::Open($half, 'Create'); $s.Write($h, 0, 44); $s.SetLength(40000000); $s.Close(); (Get-Item $half).LastWriteTime = (Get-Date).AddMinutes(-5)
     $n = 960000; $w = [IO.File]::Open("$tmp\silence.wav", 'Create'); [BitConverter]::GetBytes([int]($n + 36)).CopyTo($h, 4); [BitConverter]::GetBytes([int]$n).CopyTo($h, 40); $w.Write($h, 0, 44); $w.Write($q, 0, $n); $w.Close()
+    # Test Film was left after 1000 seconds.
+    "[RecentsMRL]`nlist=file:///$("$tmp\films\Test\Test.Film.2020.1080p.mkv".Replace('\', '/').Replace(' ', '%20'))`ntimes=1000000`n" | Out-File -Encoding ascii "$tmp\vlc-qt-interface.ini"
     "extraintf=http`nhttp-host=127.0.0.1`nhttp-port=48815`nhttp-password=test-only`n" | Out-File -Encoding ascii "$tmp\vlcrc"
     $l = (New-Object -ComObject WScript.Shell).CreateShortcut("$tmp\pins\Test pad.lnk"); $l.TargetPath = "$env:SystemRoot\System32\notepad.exe"; $l.Save()
     '<title>First page - Test site</title>one' | Out-File -Encoding ascii "$tmp\one.html"; '<title>Second page - Test site</title>two' | Out-File -Encoding ascii "$tmp\two.html"
-    $mine += [Hidden]::Start("`"$env:ProgramFiles\VideoLAN\VLC\vlc.exe`" -I dummy --dummy-quiet --no-one-instance --ignore-config --extraintf http --http-host 127.0.0.1 --http-port 48815 --http-password test-only --aout directsound --loop `"$tmp\films\Other\Other.Film.2021.2160p.mkv`"")
-    $mine += (Start-Process -PassThru -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSScriptRoot\player.ps1`"", "`"$tmp\silence.wav`"", '-Seconds', '240', '-Paused', '-Cover', "`"$tmp\cover.jpg`"").Id
+    $film = [Hidden]::Start("`"$env:ProgramFiles\VideoLAN\VLC\vlc.exe`" -I dummy --dummy-quiet --no-one-instance --ignore-config --extraintf http --http-host 127.0.0.1 --http-port 48815 --http-password test-only --aout directsound --loop `"$tmp\films\Other\Other.Film.2021.2160p.mkv`"")
+    $mine += $film; $mine += $song = (Start-Process -PassThru -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSScriptRoot\player.ps1`"", "`"$tmp\silence.wav`"", '-Seconds', '240', '-Paused', '-Cover', "`"$tmp\cover.jpg`"").Id
     if (-not $NoTabs) { [void][Hidden]::Start("`"$edge`" --user-data-dir=`"$tmp\edge`" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-gpu --mute-audio `"$tmp\one.html`" `"$tmp\two.html`"") }
     New-Item -ItemType Directory "$tmp\data\shortcuts" | Out-Null; $wide = 'https://example.com/else?a=1&b=2'
     "Second | https://example.com/second | Second page`nElsewhere | $wide`nNotes | https://example.com/n`nMail | https://example.com/m`nMaps | https://example.com/p" | Out-File -Encoding utf8 "$tmp\data\shortcuts.txt"
     Add-Type -AssemblyName System.Drawing; $s = [IO.File]::Create("$tmp\data\shortcuts\Second.ico"); [Drawing.SystemIcons]::Shield.Save($s); $s.Close()
-    $run = "`"$Exe`" --port 48811 --dir `"$tmp\data`" --vlcrc `"$tmp\vlcrc`" --films `"$tmp\films`" --pins `"$tmp\pins`" --opened `"$tmp\opened.txt`" --hand `"$tmp\hand.txt`""
+    $run = "`"$Exe`" --port 48811 --dir `"$tmp\data`" --vlcrc `"$tmp\vlcrc`" --films `"$tmp\films`" --pins `"$tmp\pins`" --only powershell.exe --opened `"$tmp\opened.txt`" --hand `"$tmp\hand.txt`""
     $deck = [Hidden]::Start("$run --pair-file `"$tmp\qr.txt`"")
     [void](Until 10000 { Test-Path "$tmp\qr.txt" })
     # --- the phone side
@@ -158,6 +160,11 @@ try {
     # --- apps and tabs
     if ($Only -contains 'apps') {
     [void](Tap 'Apps and tabs'); if (-not $NoTabs) { Check 'both tabs are shown' ((See 'First page*' 15000) -ne $null -and (See 'Second page*' 15000) -ne $null) }; Shot 'tabs'
+    if (-not $NoTabs) {
+        # Whichever is chosen comes first; both are tried, so neither order is there by chance.
+        function First($a, $b) { Until 9000 { $x = Find $a; $y = Find $b; $x -and $y -and $x.Y -lt $y.Y } }
+        [void](Tap 'Second page*'); $ok = First 'Second page*' 'First page*'; [void](Tap 'First page*'); Check 'the tab in view comes first' ($ok -and (First 'First page*' 'Second page*'))
+    }
     Check 'a closed app is started' ((Tap 'Test pad') -and (Until 9000 { Get-CimInstance Win32_Process -Filter "Name='notepad.exe' and ParentProcessId=$deck" }))
     # Its icon opens the panel only once the phone knows of the window.
     function Windows { Until 9000 { $t = See 'Test pad' 1000; if ($t) { Drag $t.X $t.Y $t.X $t.Y 900 }; (See 'Close window' 1200) -ne $null } }
@@ -181,7 +188,14 @@ try {
     [void](Tap 'Shortcuts'); Shot 'tiles'
     $l = See 'Lock the PC'; Shell input tap $l.X $l.Y; Start-Sleep -Milliseconds 900
     Check 'a tap on the lock does nothing' (@(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue) -notcontains 'Lock')
+    [void](Invoke-RestMethod -Headers $auth -Uri 'http://127.0.0.1:48815/requests/status.json?command=pl_forceresume'); $ok = Until 2500 { (Vlc).state -eq 'playing' }
     Drag $l.X $l.Y $l.X $l.Y 1100; Check 'held it locks the PC' ((Until 3000 { @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue)[-1] -eq 'Lock' }))
+    Check 'and pauses what plays' ($ok -and (Until 3000 { (Vlc).state -eq 'paused' }))
+    if ((Vlc).information.category.meta.filename -like 'Other.Film*') {
+        Check 'the last film can be gone on with' ((See 'Continue the last film') -ne $null); Shot 'again'
+        Check 'from where it was' ((Tap 'Continue the last film') -and (Until 6000 { $v = Vlc; $v.information.category.meta.filename -like 'Test.Film*' -and [math]::Abs($v.time - 1000) -lt 20 }))
+        Hold; [void](Tap 'Shortcuts')
+    } else { 'left out: going on with the last film, as it is open already' }
     Check 'a shortcut opens its page' ((Tap 'Elsewhere') -and (Until 4000 { (Get-Content "$tmp\opened.txt" -ErrorAction SilentlyContinue) -eq $wide }))
     if (-not $NoTabs) { Check 'one that is open is marked' ((See 'Second, open' 20000) -ne $null); Shot 'tiles-open' }
     Turn 1; Check 'turning keeps the shortcuts' ((See 'Elsewhere') -ne $null); Shot 'wide-tiles'
@@ -210,10 +224,13 @@ try {
     Shell input tap $p.X $p.Y; Check 'and then a tap clicks again' (Until 3000 { @(Hand)[-1] -eq 'Click' })
     Check 'the buttons' ((Tap 'Page back') -and (Until 2000 { @(Hand)[-1] -eq 'Back' }) -and (Tap 'Right click') -and (Until 2000 { @(Hand)[-1] -eq 'Menu' }))
     # The remote does not say what plays; the shortcuts do.
-    Start-Sleep -Milliseconds 800; [void](Tap 'Back to the shortcuts'); Ours; [void](Tap 'Magic remote'); [void](See 'Pointer pad')
+    Start-Sleep -Milliseconds 800; [void](Tap 'Leave the remote'); Ours; [void](Tap 'Magic remote'); [void](See 'Pointer pad')
     $s = (Vlc).state; $b = Tap $(if ($s -eq 'playing') { 'Pause' } else { 'Play' }); $t = Until 3000 { (Vlc).state -ne $s }; Check "play and pause (was $s, is $((Vlc).state), button $(if ($b) { 'found' } else { 'not found' }))" ($b -and $t); Hold
     Start-Sleep -Milliseconds 800; Shell input keyevent KEYCODE_BACK; Check 'Back leads to the shortcuts' ((See 'Elsewhere') -ne $null)
-    Turn 1; [void](Tap 'Magic remote'); Check 'it works sideways' ((See 'Pointer pad') -ne $null); Shot 'wide-remote'
+    [void](Tap 'Playing'); [void](See 'Position'); Shot 'playing-remote'; Check 'what plays has the remote too' ((Tap 'Magic remote') -and (See 'Pointer pad') -ne $null)
+    Start-Sleep -Milliseconds 400; [void](Tap 'Leave the remote'); Check 'and leaving it returns there' ((See 'Position') -ne $null)
+    [void](Tap 'Magic remote'); [void](See 'Pointer pad'); Start-Sleep -Milliseconds 800; Shell input keyevent KEYCODE_BACK; Check 'with Back as well' ((See 'Position') -ne $null)
+    [void](Tap 'Shortcuts'); Turn 1; [void](Tap 'Magic remote'); Check 'it works sideways' ((See 'Pointer pad') -ne $null); Shot 'wide-remote'
     [void][Hidden]::Picture("$Shots\pc-window-off.png", 108); Check 'switched off on the PC it closes' (Gone 'Pointer pad' 5000)
     Turn 0; [void](Tap 'Playing'); [void](See 'Position')
     }
@@ -222,8 +239,8 @@ try {
     [void](Tap 'Films'); Check 'a film that is still downloading is marked' ((See 'Half Film, still downloading' 8000) -ne $null); Shot 'films'
     $s = [IO.File]::Open($half, 'Open'); $s.Position = 44; for ($i = 0; $i -lt 40; $i++) { $s.Write($q, 0, 1000000) }; $s.Close()
     [void](Tap 'Playing'); [void](See 'Position'); [void](Tap 'Films'); Check 'and no longer once it is complete' ((See 'Half Film' 8000) -ne $null -and (Gone '*still downloading*'))
-    Drag 540 1500 540 700 400; [void](Tap 'Test Film'); [void](See 'Play on the PC'); Shot 'film'
-    Check 'a film opens its panel and plays' ((Tap 'Play on the PC') -and (Until 5000 { (Vlc).information.category.meta.filename -like 'Test.Film*' }))
+    Drag 540 1500 540 700 400; [void](Tap 'Test Film'); [void](See 'Continue at*'); Shot 'film'
+    Check 'a film opens its panel and plays' ((Tap 'Continue at*') -and (Until 5000 { (Vlc).information.category.meta.filename -like 'Test.Film*' }))
     Hold; Check 'and the deck shows it' ((See '*Film') -ne $null)
     }
     # --- sideways
@@ -234,9 +251,18 @@ try {
     Check 'and a film opens sideways' ((Tap 'Other Film') -and (See '*on the PC') -ne $null); Shot 'wide-film'; Shell input keyevent KEYCODE_BACK
     Turn 0
     }
-    # --- the PC goes away and comes back
+    # --- nothing plays, then the PC goes away and comes back
     if ($Only -contains 'lost') {
-    Stop-Process -Id $deck -Force; Check 'the phone notices that the PC is gone' (Gone 'Apps and tabs' 15000); Shot 'connecting'
+    [void](Tap 'Shortcuts'); [void](See 'Elsewhere'); Stop-Process -Id $film, $song -Force; [void](Until 3000 { -not (Get-Process -Id $film -ErrorAction SilentlyContinue) })
+    if (Get-Process vlc -ErrorAction SilentlyContinue) { 'left out: the shortcuts while nothing plays, as another VLC is open' } else {
+        Check 'when nothing plays the last film takes the large card' ((See 'Last film' 9000) -ne $null -and (See 'Seen up to*') -ne $null); Shot 'last'
+        Check 'which leads to the films' ((Tap 'Last film') -and (See 'All films' 4000) -ne $null)
+        Turn 1; [void](Tap 'Shortcuts'); Check 'it is there sideways' ((See 'Last film') -ne $null); Shot 'wide-last'; Turn 0
+    }
+    Stop-Process -Id $deck -Force; Check 'the phone notices that the PC is gone' (Gone 'Apps and tabs' 15000)
+    Check 'and says that it is asleep or off' ((See 'The PC is asleep or off' 15000) -ne $null -and -not (Find '*127.0.0.1*') -and -not (Find '*reachable*')); Shot 'connecting'
+    Check 'trying again starts anew' ((Tap 'Try again') -and (Until 1500 { Find 'Looking for the PC' }) -and (See 'Try again' 12000) -ne $null)
+    Turn 1; Check 'the same sideways' ((See 'The PC is asleep or off' 12000) -ne $null); Shot 'wide-connecting'; Turn 0
     $deck = [Hidden]::Start($run); Check 'it connects again by itself' ((See 'Apps and tabs' 20000) -ne $null)
     }
     $crash = Adb logcat -d -b crash | Select-String $app; Check 'the app never crashed' (-not $crash); if ($crash) { Adb logcat -d -b crash | Select-Object -Last 25 }

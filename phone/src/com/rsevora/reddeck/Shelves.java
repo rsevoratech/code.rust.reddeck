@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Sorts the films into shelves. Uses nothing from Android, so it is also tested on the PC. */
+/** Sorts the films into shelves, and browser tabs. Uses nothing from Android, so it is also tested on the PC. */
 final class Shelves {
     static final class Shelf {
         final String name;
@@ -60,6 +60,16 @@ final class Shelves {
             groups.add(new Shelf(series(s.get(0).optString("title")), s, false));
         }
         all.sort(Comparator.comparing(f -> f.optString("title"), String.CASE_INSENSITIVE_ORDER));
+    }
+
+    /** The film someone was in last and did not finish, or null. */
+    JSONObject last() {
+        return first != null && first.optLong("at") > 0 && !first.optBoolean("part") ? first : null;
+    }
+
+    /** What makes sound first, then the one in view of each window; the others stay as in the browser. */
+    static void tabs(List<JSONObject> t) {
+        t.sort(Comparator.comparingInt(o -> o.optBoolean("sound") ? 0 : o.optBoolean("on") ? 1 : 2));
     }
 
     private static final Pattern NUMBER = Pattern.compile("^(.+?)[\\s:,-]+(?:(?:Part|Chapter|Vol\\.?|Volume)\\s+)?(?:[IVX]{1,5}|\\d{1,2})(?:[\\s:,-].*)?$");
