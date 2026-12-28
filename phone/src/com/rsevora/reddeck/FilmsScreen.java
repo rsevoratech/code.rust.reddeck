@@ -149,21 +149,21 @@ final class FilmsScreen {
         this.wide = wide;
         across = wide ? 4 : 2;
         sign = app.getDrawable(R.drawable.ic_film).mutate();
-        side = wide ? 8 : 28;
+        side = wide ? MainActivity.SIDE : 28;
         view = new FrameLayout(app);
         ListView list = new ListView(app);
         list.setDivider(null);
         list.setSelector(android.R.color.transparent);
         list.setVerticalScrollBarEnabled(false);
         list.setClipToPadding(false);
-        list.setPadding(0, 0, 0, ui.dp(16));
+        list.setPadding(0, 0, 0, ui.dp(wide ? 16 : MainActivity.UNDER));
         top = ui.column();
 
         FrameLayout hero = new FrameLayout(app);
-        heroPicture = new Fade(app, wide);
+        heroPicture = new Fade(app, wide ? Fade.LEFT : Fade.DOWN);
         heroPicture.setOnClickListener(v -> open(all.first));
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-1, ui.dp(wide ? 236 : 430), Gravity.TOP);
-        if (wide) p.leftMargin = ui.dp(230);
+        if (wide) p.leftMargin = ui.dp(314);
         hero.addView(heroPicture, p);
         LinearLayout words = ui.column();
         heroTitle = ui.text("", 32, Ui.INK, ui.strong, 2);
@@ -289,7 +289,7 @@ final class FilmsScreen {
     }
 
     private void together(Shelves.Shelf s) {
-        Sheet t = new Sheet(ui, s.name, R.drawable.ic_film);
+        Sheet t = new Sheet(ui, s.name);
         for (JSONObject f : s.films) {
             LinearLayout l = ui.row();
             l.setPadding(ui.dp(6), 0, ui.dp(6), 0);
@@ -381,7 +381,7 @@ final class FilmsScreen {
     private void open(JSONObject f) {
         if (f == null) return;
         Bitmap b = app.picture(f.optString("id"));
-        Sheet s = new Sheet(ui, f.optString("title"), R.drawable.ic_film);
+        Sheet s = new Sheet(ui, f.optString("title"));
         Card c = new Card();
         c.set(f);
         c.view.setClickable(false);

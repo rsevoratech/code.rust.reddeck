@@ -1,12 +1,17 @@
 package com.rsevora.reddeck;
 
+import android.animation.ValueAnimator;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
-import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -16,17 +21,17 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * The first screen: a button that locks the PC, the magic remote as a wide card, and below it the web pages and apps the user chose. The PC goes to
- * the one that is open already, or opens it.
+ * The first screen: what plays now, the magic remote and the lock, and below them the web pages and apps the user
+ * chose. The PC goes to the one that is open already, or opens it.
  */
 final class TilesScreen {
-    private static final int ACROSS = 3;
     final FrameLayout view;
     private final MainActivity app;
     private final Ui ui;
     private final boolean wide;
-    private final FrameLayout first;
-    private final LinearLayout grid;
+    private final int across;
+    private final Now now;
+    private final LinearLayout two, grid;
     private final TextView none;
     private JSONArray tiles = new JSONArray();
     /** Whether the PC lets this phone move its pointer; null from a PC that does not know of it. */
@@ -37,45 +42,36 @@ final class TilesScreen {
         this.app = app;
         this.ui = ui;
         this.wide = wide;
+        across = wide ? 3 : 4;
         view = new FrameLayout(app);
-        first = new FrameLayout(app);
+        now = new Now();
+        two = ui.row();
         grid = ui.column();
         none = ui.text("Press \"Shortcuts\" in Red Deck on the PC to add pages and apps here", 17, Ui.SOFT, ui.normal, 3);
         ScrollView s = new ScrollView(app);
         s.setVerticalScrollBarEnabled(false);
         s.setClipToPadding(false);
-        s.setVerticalFadingEdgeEnabled(true);
-        s.setFadingEdgeLength(ui.dp(28));
         LinearLayout all = ui.column();
         s.addView(all);
         if (wide) {
-            // Sideways the remote stands beside the others, as high as the screen.
-            LinearLayout two = ui.row();
-            two.setPadding(ui.dp(8), 0, ui.dp(28), 0);
-            LinearLayout side = ui.column();
-            side.addView(first, new LinearLayout.LayoutParams(-1, 0, 1));
-            side.addView(lock(56), ui.margins(ui.box(-1, 56), 0, 12, 0, 0));
-            two.addView(side, ui.margins(ui.box(188, -1), 0, 16, 14, 16));
-            s.setPadding(0, ui.dp(16), 0, ui.dp(4));
-            two.addView(s, new LinearLayout.LayoutParams(0, -1, 1));
-            view.addView(two, Ui.fill());
+            LinearLayout halves = ui.row();
+            halves.setPadding(ui.dp(MainActivity.SIDE), 0, ui.dp(24), 0);
+            LinearLayout left = ui.column();
+            left.addView(now.view, new LinearLayout.LayoutParams(-1, 0, 1));
+            left.addView(two, ui.margins(ui.box(-1, 88), 0, 12, 0, 0));
+            halves.addView(left, ui.margins(new LinearLayout.LayoutParams(0, -1, 1), 0, 16, 20, 16));
+            s.setPadding(0, ui.dp(24), 0, ui.dp(16));
+            halves.addView(s, new LinearLayout.LayoutParams(0, -1, 1));
+            view.addView(halves, Ui.fill());
         } else {
-            s.setPadding(ui.dp(28), ui.dp(16), ui.dp(28), ui.dp(4));
-            LinearLayout head = ui.row();
-            head.addView(ui.text("Shortcuts", 34, Ui.INK, ui.strong, 1), new LinearLayout.LayoutParams(0, -2, 1));
-            head.addView(lock(48), ui.box(48, 48));
-            all.addView(head, ui.margins(ui.box(-1, -2), 0, 0, 0, 14));
-            all.addView(first, ui.margins(ui.box(-1, 104), 0, 0, 0, 14));
+            s.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(MainActivity.UNDER));
+            all.addView(now.view, ui.margins(ui.box(-1, 208), 0, 0, 0, 12));
+            all.addView(two, ui.margins(ui.box(-1, 92), 0, 0, 0, 22));
             view.addView(s, Ui.fill());
         }
         all.addView(grid);
-        all.addView(none, ui.margins(ui.box(-1, -2), 0, 12, 0, 0));
-        Ui.show(first, false);
+        all.addView(none, ui.margins(ui.box(-1, -2), 8, 12, 8, 0));
         Ui.show(none, false);
-    }
-
-    private View lock(float high) {
-        return ui.button(R.drawable.ic_lock, "Lock the PC", high, 24, Ui.GLASS, Ui.INK, v -> app.lock());
     }
 
     void set(JSONObject m) {
@@ -84,6 +80,10 @@ final class TilesScreen {
         remote = m.has("remote") ? (Boolean) m.optBoolean("remote") : null;
         Ui.show(none, tiles.length() == 0);
         refresh();
+    }
+
+    void playing(JSONObject p) {
+        now.set(p);
     }
 
     /** Built again only when something in it changed. */
@@ -96,86 +96,245 @@ final class TilesScreen {
         }
         if (s.toString().equals(shape)) return;
         shape = s.toString();
-        first.removeAllViews();
-        Ui.show(first, remote != null);
-        if (remote != null) first.addView(remote(), Ui.fill());
+        two.removeAllViews();
+        if (remote != null) two.addView(remote(), ui.margins(new LinearLayout.LayoutParams(0, -1, 17), 0, 0, 12, 0));
+        two.addView(new Hold(), new LinearLayout.LayoutParams(0, -1, 10));
         grid.removeAllViews();
-        for (int i = 0; i < tiles.length(); i += ACROSS) {
+        for (int i = 0; i < tiles.length(); i += across) {
             LinearLayout row = ui.row();
-            for (int k = 0; k < ACROSS; k++) {
+            for (int k = 0; k < across; k++) {
                 View v = i + k < tiles.length() ? tile(tiles.optJSONObject(i + k)) : new View(app);
-                row.addView(v, ui.margins(new LinearLayout.LayoutParams(0, ui.dp(wide ? 150 : 128), 1), k == 0 ? 0 : 12, 0, 0, 0));
+                row.addView(v, new LinearLayout.LayoutParams(0, ui.dp(116), 1));
             }
-            grid.addView(row, ui.margins(ui.box(-1, -2), 0, 0, 0, 12));
+            grid.addView(row, ui.margins(ui.box(-1, -2), 0, 0, 0, 4));
         }
     }
 
+    /** A sign on top, its word below. */
+    private void fill(LinearLayout l, int icon, String word, String under, int color) {
+        l.setPadding(ui.dp(18), ui.dp(15), ui.dp(12), ui.dp(15));
+        ImageView i = new ImageView(app);
+        i.setImageResource(icon);
+        i.setImageTintList(ColorStateList.valueOf(color));
+        l.addView(i, ui.box(28, 28));
+        l.addView(new View(app), new LinearLayout.LayoutParams(1, 0, 1));
+        LinearLayout words = ui.row();
+        words.setBaselineAligned(true);
+        words.addView(ui.text(word, 17, color, ui.strong, 1));
+        if (under != null) words.addView(ui.text(under, 13, Ui.SOFT, ui.normal, 1), ui.margins(ui.box(-2, -2), 8, 0, 0, 0));
+        l.addView(words);
+    }
+
     private View remote() {
-        LinearLayout l = wide ? ui.column() : ui.row();
-        l.setPadding(ui.dp(20), ui.dp(20), ui.dp(20), ui.dp(20));
-        ui.press(l, Ui.RAISED, 32, "Magic remote", v -> {
+        LinearLayout l = ui.column();
+        ui.press(l, remote ? Ui.RED : Ui.GLASS, 26, "Magic remote", v -> {
             if (remote) app.go(MainActivity.REMOTE);
             else app.toast("First switch it on in Red Deck on the PC", R.drawable.ic_warn);
         });
-        colors(l, remote ? 0xffe5473b : mix(Ui.RED, .3f), remote ? 0xff8f1f2b : mix(Ui.RED, .12f));
-        ImageView i = new ImageView(app);
-        i.setImageResource(R.drawable.ic_remote);
-        i.setImageTintList(ColorStateList.valueOf(remote ? Ui.ON_LIGHT : Ui.INK));
-        i.setBackground(ui.round(remote ? Ui.INK : Ui.GLASS, 32));
-        int p = ui.dp(16);
-        i.setPadding(p, p, p, p);
-        l.addView(i, ui.box(64, 64));
-        if (wide) l.addView(new View(app), new LinearLayout.LayoutParams(1, 0, 1));
-        LinearLayout words = ui.column();
-        words.addView(ui.text("Magic remote", 21, Ui.INK, ui.strong, 1));
-        words.addView(ui.text(remote ? "Point at the screen" : "Off on the PC", 15, remote ? 0xe0fff6f2 : Ui.SOFT, ui.normal, 1), ui.margins(ui.box(-2, -2), 0, 6, 0, 0));
-        l.addView(words, ui.margins(wide ? ui.box(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1), wide ? 0 : 18, 0, 0, 0));
+        fill(l, R.drawable.ic_remote, "Magic remote", remote ? null : "Off", remote ? Ui.ON_LIGHT : Ui.INK);
         return l;
+    }
+
+    /** Locks the PC once it was held long enough to fill up, so a slip of the hand does nothing. */
+    private final class Hold extends LinearLayout {
+        private static final int LONG = 650;
+        private final Paint p = new Paint();
+        private final Path clip = new Path();
+        private ValueAnimator fills;
+        private float part;
+
+        Hold() {
+            super(app);
+            setOrientation(VERTICAL);
+            ui.press(this, Ui.GLASS, 26, "Lock the PC", v -> app.toast("Hold it to lock the PC", R.drawable.ic_lock));
+            setTooltipText(null); // it would come up while the finger waits
+            fill(this, R.drawable.ic_lock, "Lock", null, Ui.INK);
+            p.setColor(Ui.RED);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int ow, int oh) {
+            clip.rewind();
+            clip.addRoundRect(0, 0, w, h, ui.dp(26), ui.dp(26), Path.Direction.CW);
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas c) {
+            if (part > 0) {
+                c.save();
+                c.clipPath(clip);
+                c.drawRect(0, 0, getWidth() * part, getHeight(), p);
+                c.restore();
+            }
+            super.dispatchDraw(c);
+        }
+
+        private void to(float t) {
+            part = t;
+            invalidate();
+        }
+
+        private void stop() {
+            if (fills != null) fills.cancel();
+            fills = null;
+            to(0);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    stop();
+                    fills = ValueAnimator.ofFloat(0, 1).setDuration(LONG);
+                    fills.setInterpolator(new LinearInterpolator());
+                    fills.addUpdateListener(a -> to((float) a.getAnimatedValue()));
+                    fills.start();
+                    postDelayed(done, LONG);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (e.getX() < 0 || e.getY() < 0 || e.getX() > getWidth() || e.getY() > getHeight()) leave();
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    leave();
+                    break;
+                default:
+                    break;
+            }
+            return super.onTouchEvent(e);
+        }
+
+        private void leave() {
+            removeCallbacks(done);
+            stop();
+        }
+
+        /** By the clock and not by the animation, which a phone may have switched off. */
+        private final Runnable done = () -> {
+            stop();
+            setPressed(false);
+            cancelLongPress();
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            app.lock();
+            // What is left of this touch is no tap.
+            MotionEvent c = MotionEvent.obtain(0, 0, MotionEvent.ACTION_CANCEL, 0, 0, 0);
+            super.onTouchEvent(c);
+            c.recycle();
+        };
+
+        @Override
+        protected void onDetachedFromWindow() {
+            leave();
+            super.onDetachedFromWindow();
+        }
     }
 
     private View tile(JSONObject t) {
         String id = t.optString("id"), name = t.optString("name");
         boolean open = t.optBoolean("open");
         Bitmap b = app.appIcon(id);
-        int color = b != null ? Ui.accent(b) : Ui.siteColor(name);
-        FrameLayout f = new FrameLayout(app);
-        ui.press(f, Ui.RAISED, 28, open ? name + ", open" : name, v -> {
+        LinearLayout l = ui.column();
+        l.setGravity(Gravity.CENTER_HORIZONTAL);
+        l.setPadding(0, ui.dp(6), 0, 0);
+        ui.press(l, 0, 24, open ? name + ", open" : name, v -> {
             app.toast(name, R.drawable.ic_pc);
             app.desk("tile", id);
         });
-        // One that is open is lit.
-        colors(f, mix(color, open ? .46f : .2f), mix(color, open ? .2f : .08f));
-
-        LinearLayout l = ui.column();
-        l.setGravity(Gravity.CENTER);
-        FrameLayout sign = new FrameLayout(app);
+        FrameLayout box = new FrameLayout(app);
+        box.setBackground(ui.round(Ui.GLASS, 21));
         ImageView i = new ImageView(app);
         i.setImageBitmap(b);
-        sign.addView(i, Ui.fill());
-        if (b == null && app.answered(id)) sign.addView(ui.letter(name, 26, 16), Ui.fill());
-        l.addView(sign, ui.box(56, 56));
-        TextView w = ui.text(name, 14, Ui.INK, ui.medium, 1);
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(ui.dp(40), ui.dp(40), Gravity.CENTER);
+        box.addView(i, p);
+        if (b == null && app.answered(id)) box.addView(ui.letter(name, 20, 12), p);
+        l.addView(box, ui.box(66, 66));
+        TextView w = ui.text(name, 13, Ui.INK, ui.medium, 1);
         w.setGravity(Gravity.CENTER);
-        l.addView(w, ui.margins(ui.box(-1, -2), 6, 14, 6, 0));
-        f.addView(l, Ui.fill());
-        if (open) {
-            View dot = new View(app);
-            dot.setBackground(ui.round(Ui.RED, 5));
-            f.addView(dot, ui.margins(new FrameLayout.LayoutParams(ui.dp(9), ui.dp(9), Gravity.TOP | Gravity.END), 0, 13, 13, 0));
+        l.addView(w, ui.margins(ui.box(-1, -2), 2, 9, 2, 0));
+        View dash = new View(app);
+        dash.setBackground(ui.round(open ? Ui.RED : 0, 2));
+        l.addView(dash, ui.margins(ui.box(14, 4), 0, 6, 0, 0));
+        return l;
+    }
+
+    /** What plays now, with its picture; a tap goes to its page. */
+    private final class Now {
+        final FrameLayout view = new FrameLayout(app);
+        private final Cover cover = new Cover(app, ui.dp(28), false), line = new Cover(app, 0, false);
+        private final TextView title = ui.text("", 20, Ui.INK, ui.strong, 2), under = ui.text("", 14, Ui.SOFT, ui.normal, 1);
+        private final ImageView play;
+        private final View shade = new View(app);
+        private final LinearLayout words = ui.column(), quiet = ui.column();
+        /** The player's own sign, where there is no picture. */
+        private final ImageView sign = new ImageView(app);
+
+        Now() {
+            ui.press(view, Ui.GLASS, 28, "Playing now", v -> app.go(MainActivity.PLAYING));
+            view.addView(cover, Ui.fill());
+            GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0, 0x590d090a, 0xe60d090a});
+            g.setCornerRadius(ui.dp(28));
+            shade.setBackground(g);
+            view.addView(shade, Ui.fill());
+            view.addView(sign, ui.margins(new FrameLayout.LayoutParams(ui.dp(48), ui.dp(48)), 18, 18, 0, 0));
+            LinearLayout row = ui.row();
+            row.setGravity(Gravity.BOTTOM);
+            LinearLayout text = ui.column();
+            text.addView(title);
+            text.addView(under, ui.margins(ui.box(-1, -2), 0, 5, 0, 0));
+            row.addView(text, ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 0, 0, 14, 0));
+            play = ui.button(R.drawable.ic_play, "Play", 56, 28, Ui.RED, Ui.ON_LIGHT, v -> app.toggle());
+            row.addView(play, ui.box(56, 56));
+            words.addView(row);
+            words.addView(line, ui.margins(ui.box(-1, 4), 0, 14, 0, 0));
+            view.addView(words, ui.margins(new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM), 18, 0, 18, 18));
+            quiet.setGravity(Gravity.CENTER);
+            ImageView i = new ImageView(app);
+            i.setImageResource(R.drawable.ic_wave);
+            i.setAlpha(.5f);
+            quiet.addView(i, ui.box(44, 44));
+            quiet.addView(ui.text("It is quiet on the PC", 16, Ui.SOFT, ui.medium, 1), ui.margins(ui.box(-2, -2), 0, 10, 0, 0));
+            view.addView(quiet, Ui.fill());
+            Ui.show(view, wide);
+            Ui.show(words, false);
         }
-        return f;
+
+        void set(JSONObject p) {
+            // Upright the rest moves up when nothing plays; sideways the place stays.
+            Ui.show(view, wide || p != null);
+            Ui.show(words, p != null);
+            Ui.show(quiet, p == null);
+            Ui.show(sign, p != null);
+            view.setClickable(p != null);
+            if (p == null) {
+                Ui.show(cover, false);
+                Ui.show(shade, false);
+                return;
+            }
+            Bitmap art = app.art(p), icon = app.icon(p.optString("id"));
+            Ui.show(cover, art != null);
+            Ui.show(shade, art != null);
+            cover.set(art, null, null);
+            sign.setImageBitmap(art == null ? icon : null);
+            String name = p.optString("title");
+            title.setText(name.isEmpty() ? p.optString("name") : name);
+            boolean on = p.optBoolean("on");
+            play.setImageResource(on ? R.drawable.ic_pause : R.drawable.ic_play);
+            play.setContentDescription(on ? "Pause" : "Play");
+            Ui.color(play, Ui.accent(art));
+            tick(p);
+        }
+
+        void tick(JSONObject p) {
+            long dur = p.optLong("dur"), at = app.position(p);
+            boolean film = !p.optString("film").isEmpty(), known = p.optBoolean("seek") && dur > 0;
+            String by = p.optString("by"), s = known && (film || by.isEmpty()) ? Ui.minutes(dur - at) + " left" : by.isEmpty() ? p.optString("name") : by;
+            if (!s.contentEquals(under.getText())) under.setText(s);
+            Ui.show(line, known);
+            if (known) line.line((float) at / dur);
+        }
     }
 
-    private static void colors(View v, int from, int to) {
-        GradientDrawable g = (GradientDrawable) ((RippleDrawable) v.getBackground()).getDrawable(0);
-        g.setOrientation(GradientDrawable.Orientation.TL_BR);
-        g.setColors(new int[] {from, to});
-    }
-
-    /** A colour laid thinly over the dark ground. */
-    private static int mix(int c, float much) {
-        int g = Ui.RAISED;
-        return Color.rgb(Math.round(Color.red(g) + (Color.red(c) - Color.red(g)) * much), Math.round(Color.green(g) + (Color.green(c) - Color.green(g)) * much),
-                Math.round(Color.blue(g) + (Color.blue(c) - Color.blue(g)) * much));
+    void tick(JSONObject p) {
+        if (p != null) now.tick(p);
     }
 }

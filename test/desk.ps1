@@ -17,6 +17,11 @@ try {
     if ($LASTEXITCODE) { throw 'the test phone does not compile' }
     [void][Hidden]::Start("`"$edge`" --user-data-dir=`"$tmp\edge`" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-gpu --mute-audio `"$tmp\one.html`" `"$tmp\two.html`" http://shop.test/orders --host-resolver-rules=`"MAP shop.test 127.0.0.1:9`"")
     $deck = [Hidden]::Start("`"$Exe`" --port 48821 --dir `"$tmp\data`" --vlcrc `"$tmp\vlcrc`" --films `"$tmp\films`" --pins `"$tmp\pins`" --opened `"$tmp\opened.txt`" --hand `"$tmp\hand.txt`" --pair-file `"$tmp\qr.txt`"")
+    # A private window beside the others; nothing of it may reach the phone. Edge drops one of two windows that start
+    # at the same moment, so it waits until the first has opened its tabs.
+    for ($i = 0; $i -lt 60 -and -not (Get-ChildItem "$tmp\edge\Default\Sessions\Tabs_*", "$tmp\edge\Default\Sessions\Session_*" -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }; Start-Sleep 2
+    '<title>Secret page</title>three' | Out-File -Encoding ascii "$tmp\three.html"
+    [void][Hidden]::Start("`"$edge`" --user-data-dir=`"$tmp\edge`" --inprivate `"$tmp\three.html`"")
     for ($i = 0; $i -lt 50 -and -not (Test-Path "$tmp\qr.txt"); $i++) { Start-Sleep -Milliseconds 200 }; Start-Sleep 1
     [void][Hidden]::Picture("$PSScriptRoot\window.png", 108) # allows the remote
     & "$jdk\bin\java.exe" -Xmx64m "-Djdk.tls.client.protocols=TLSv1.2" -cp "$tmp;$root\.tools\dl\json-test.jar" com.rsevora.reddeck.TestDesk "$tmp\qr.txt" "$tmp\opened.txt" "$tmp"

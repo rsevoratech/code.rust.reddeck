@@ -3,6 +3,11 @@ package com.rsevora.reddeck;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -24,11 +29,12 @@ import android.widget.TextView;
  * slides moves it like a touchpad. A tap clicks, a tap followed at once by a hold drags, two fingers zoom.
  */
 final class RemoteScreen {
-    final LinearLayout view;
+    final FrameLayout view;
     private final MainActivity app;
     private final Ui ui;
     private final Motion motion;
-    private final FrameLayout pad;
+    private final Glow pad;
+    private final FrameLayout over;
     private final LinearLayout hint;
     private final ImageView play;
     private boolean shown;
@@ -44,48 +50,112 @@ final class RemoteScreen {
         this.app = app;
         this.ui = ui;
         motion = new Motion();
-        view = wide ? ui.row() : ui.column();
-        view.setPadding(ui.dp(wide ? 8 : 28), ui.dp(16), ui.dp(28), ui.dp(wide ? 16 : 8));
-        if (!wide) view.addView(ui.text("Magic remote", 34, Ui.INK, ui.strong, 1), ui.margins(ui.box(-1, -2), 0, 0, 0, 18));
-
-        LinearLayout top = ui.row();
-        pad = new FrameLayout(app);
-        pad.setBackground(ui.round(Ui.GLASS, 32));
+        view = new FrameLayout(app);
+        pad = new Glow();
         pad.setContentDescription("Pointer pad");
+        pad.setOnTouchListener(new Pad());
+        view.addView(pad, Ui.fill());
+
+        // What lies on the pad keeps clear of the system's bars.
+        over = new FrameLayout(app);
+        view.addView(over, Ui.fill());
+        LinearLayout low = ui.column();
+        low.setGravity(Gravity.CENTER_HORIZONTAL);
         hint = ui.column();
         hint.setGravity(Gravity.CENTER);
-        ImageView i = new ImageView(app);
-        i.setImageResource(R.drawable.ic_remote);
-        i.setImageTintList(ColorStateList.valueOf(Ui.FAINT));
-        hint.addView(i, ui.box(64, 64));
-        String[] how = {motion.works() ? "Hold and point the phone" : "Slide to move", motion.works() ? "or slide. Tap to click" : "Tap to click", "Pinch to zoom"};
-        for (String s : how) {
-            TextView t = ui.text(s, 16, Ui.SOFT, ui.medium, 2);
-            t.setGravity(Gravity.CENTER);
-            hint.addView(t, ui.margins(ui.box(-2, -2), 12, 8, 12, 0));
+        hint.addView(ui.text(motion.works() ? "Hold and point the phone" : "Slide to move", 18, Ui.INK, ui.strong, 1), ui.box(-2, -2));
+        hint.addView(ui.text(motion.works() ? "Tap to click, slide for small steps, pinch to zoom" : "Tap to click, pinch to zoom", 14, Ui.SOFT, ui.normal, 1), ui.margins(ui.box(-2, -2), 0, 7, 0, 0));
+        low.addView(hint, ui.margins(ui.box(-2, -2), 0, 0, 0, wide ? 14 : 30));
+        LinearLayout keys = ui.row();
+        play = ui.button(R.drawable.ic_play, "Play", wide ? 72 : 84, wide ? 34 : 40, Ui.INK, Ui.ON_LIGHT, v -> app.toggle());
+        View[] all = {ui.button(R.drawable.ic_back, "Page back", 64, 28, Ui.GLASS_ON, Ui.INK, v -> app.hand("back")), play,
+                ui.button(R.drawable.ic_menu, "Right click", 64, 28, Ui.GLASS_ON, Ui.INK, v -> app.hand("menu"))};
+        for (View v : all) {
+            int s = v != play ? 64 : wide ? 72 : 84;
+            keys.addView(v, ui.margins(ui.box(s, s), 13, 0, 13, 0));
         }
-        pad.addView(hint, Ui.fill());
-        pad.setOnTouchListener(new Pad());
-        top.addView(pad, new LinearLayout.LayoutParams(0, -1, 1));
+        low.addView(keys);
+        over.addView(low, ui.margins(new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL), 0, 0, 0, wide ? 16 : 32));
 
         FrameLayout wheel = new FrameLayout(app);
-        wheel.setBackground(ui.round(Ui.GLASS, 32));
+        wheel.setBackground(ui.round(Ui.GLASS, 27));
         wheel.setContentDescription("Scroll");
         ImageView w = new ImageView(app);
         w.setImageResource(R.drawable.ic_scroll);
         w.setImageTintList(ColorStateList.valueOf(Ui.SOFT));
-        wheel.addView(w, new FrameLayout.LayoutParams(ui.dp(28), ui.dp(28), Gravity.CENTER));
+        wheel.addView(w, new FrameLayout.LayoutParams(ui.dp(26), ui.dp(26), Gravity.CENTER));
         wheel.setOnTouchListener(new Wheel());
-        top.addView(wheel, ui.margins(ui.box(64, -1), 12, 0, 0, 0));
-        view.addView(top, wide ? new LinearLayout.LayoutParams(0, -1, 1) : new LinearLayout.LayoutParams(-1, 0, 1));
+        over.addView(wheel, ui.margins(new FrameLayout.LayoutParams(ui.dp(54), ui.dp(wide ? 280 : 400), Gravity.END | (wide ? Gravity.CENTER_VERTICAL : Gravity.TOP)), 0, wide ? 0 : 120, 14, 0));
+        over.addView(ui.button(R.drawable.ic_back, "Back to the shortcuts", 50, 24, Ui.GLASS, Ui.INK, v -> app.go(MainActivity.TILES)),
+                ui.margins(new FrameLayout.LayoutParams(ui.dp(50), ui.dp(50), Gravity.TOP | Gravity.START), 20, 12, 0, 0));
+    }
 
-        LinearLayout keys = wide ? ui.column() : ui.row();
-        keys.setGravity(Gravity.CENTER);
-        play = ui.button(R.drawable.ic_play, "Play", 72, 34, Ui.INK, Ui.ON_LIGHT, v -> app.toggle());
-        View[] all = {ui.button(R.drawable.ic_back, "Page back", 64, 28, Ui.GLASS, Ui.INK, v -> app.hand("back")), play,
-                ui.button(R.drawable.ic_menu, "Right click", 64, 28, Ui.GLASS, Ui.INK, v -> app.hand("menu"))};
-        for (View v : all) keys.addView(v, ui.margins(ui.box(v == play ? 72 : 64, v == play ? 72 : 64), wide ? 0 : 14, wide ? 8 : 0, wide ? 0 : 14, wide ? 8 : 0));
-        view.addView(keys, wide ? ui.margins(ui.box(80, -1), 16, 0, 0, 0) : ui.margins(ui.box(-1, 104), 0, 4, 0, 0));
+    void edges(int left, int top, int right, int bottom) {
+        over.setPadding(left, top, right, bottom);
+    }
+
+    /** The pad: dark, with a red light where the finger is. Drawn only when something moves. */
+    private final class Glow extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), wash = new Paint(), near = new Paint();
+        private final Matrix m = new Matrix();
+        private final RadialGradient far = light(ui.dp(430), 0x66), close = light(ui.dp(70), 0xb3);
+        private float x, y, toX, toY, big, toBig;
+
+        Glow() {
+            super(app);
+            wash.setShader(far);
+            near.setShader(close);
+        }
+
+        private RadialGradient light(float r, int strong) {
+            return new RadialGradient(0, 0, r, new int[] {strong << 24 | 0xff5a4d, strong / 3 << 24 | 0xff5a4d, 0xff5a4d}, new float[] {0, .45f, 1}, Shader.TileMode.CLAMP);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int ow, int oh) {
+            rest();
+            x = toX;
+            y = toY;
+        }
+
+        void at(float x, float y) {
+            toX = x;
+            toY = y;
+            toBig = 1;
+            invalidate();
+        }
+
+        void rest() {
+            toX = getWidth() / 2f;
+            toY = getHeight() * (getWidth() > getHeight() ? .36f : .4f);
+            toBig = 0;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float k = toBig > 0 ? .45f : .2f;
+            x += (toX - x) * k;
+            y += (toY - y) * k;
+            big += (toBig - big) * .25f;
+            if (Math.hypot(toX - x, toY - y) > .5f || Math.abs(toBig - big) > .01f) postInvalidateOnAnimation();
+            c.drawColor(Ui.BASE);
+            m.setTranslate(x, y);
+            far.setLocalMatrix(m);
+            c.drawRect(0, 0, getWidth(), getHeight(), wash);
+            close.setLocalMatrix(m);
+            c.drawCircle(x, y, ui.dp(70), near);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(ui.dp(1));
+            int[] ring = {58, 104, 152};
+            for (int i = 0; i < 3; i++) {
+                p.setColor((i == 0 ? 0xb3 : i == 1 ? 0x59 : 0x2e) << 24 | 0xff5a4d);
+                c.drawCircle(x, y, ui.dp(ring[i]) * (1 + big * .12f), p);
+            }
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Ui.RED);
+            c.drawCircle(x, y, ui.dp(26) * (1 + big * .25f), p);
+        }
     }
 
     /** The sensors only run while this screen can be seen. */
@@ -95,7 +165,7 @@ final class RemoteScreen {
         if (on) motion.start();
         else {
             motion.stop();
-            pad.setPressed(false);
+            pad.rest();
         }
     }
 
@@ -108,7 +178,7 @@ final class RemoteScreen {
     }
 
     private void light(boolean on) {
-        pad.setBackground(ui.round(on ? Ui.GLASS_ON : Ui.GLASS, 32));
+        if (!on) pad.rest();
         hint.animate().alpha(on ? 0 : 1).setDuration(150);
     }
 
@@ -129,6 +199,7 @@ final class RemoteScreen {
                     second = downAt - tapAt < AGAIN;
                     slides = points = drags = false;
                     down = true;
+                    pad.at(x, y);
                     Choreographer.getInstance().removeFrameCallback(this);
                     Choreographer.getInstance().postFrameCallback(this);
                     return true;
@@ -140,6 +211,7 @@ final class RemoteScreen {
                     apart = 0; // other fingers, another distance
                     return true;
                 case MotionEvent.ACTION_MOVE:
+                    pad.at(e.getX(), e.getY());
                     if (pinches) {
                         zoom(e);
                         return true;
@@ -176,6 +248,7 @@ final class RemoteScreen {
                         pad.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                     }
                     tapAt = tap && !drags ? now : 0;
+                    pad.rest();
                     if (slides || points) {
                         ui.draggedAt = SystemClock.elapsedRealtime();
                         light(false);
@@ -271,7 +344,7 @@ final class RemoteScreen {
             if (a == MotionEvent.ACTION_DOWN) {
                 y = e.getY();
                 sum = felt = 0;
-                v.setBackground(ui.round(Ui.GLASS_ON, 32));
+                v.setBackground(ui.round(Ui.GLASS_ON, 27));
             } else if (a == MotionEvent.ACTION_MOVE) {
                 float dy = e.getY() - y;
                 y = e.getY();
@@ -286,7 +359,7 @@ final class RemoteScreen {
                     v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                 }
             } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
-                v.setBackground(ui.round(Ui.GLASS, 32));
+                v.setBackground(ui.round(Ui.GLASS, 27));
                 ui.draggedAt = SystemClock.elapsedRealtime();
             }
             return true;

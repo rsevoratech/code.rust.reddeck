@@ -230,6 +230,9 @@ fn serve(app: Arc<App>, sock: TcpStream, config: Arc<rustls::ServerConfig>) -> i
             Some("icon") => {
                 let _ = app.desk.send(desk::Msg::Icon(me.clone(), v["id"].as_str().unwrap_or("").into()));
             }
+            Some("shot") => {
+                let _ = app.desk.send(desk::Msg::Shot(me.clone(), v["id"].as_str().unwrap_or("").into()));
+            }
             Some("desk-do") => {
                 if let Some(d) = desk::Do::parse(&v) {
                     let _ = app.desk.send(desk::Msg::Do(me.clone(), d));

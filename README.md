@@ -2,11 +2,12 @@
 
 An old Android phone as a control deck for a Windows PC. Four screens:
 
-- **Shortcuts** - tiles for web pages and apps. A tap goes to the open tab or window, or opens it where there is none.
-  On top the **magic remote**: hold the pad and point the phone, or slide, to move the PC's pointer; two fingers zoom.
-  The lock beside the heading locks the PC, as Windows and L do.
+- **Shortcuts** - what plays now, then web pages and apps as icons. A tap goes to the open tab or window, or opens it
+  where there is none. The **magic remote** turns the whole screen into a pad: hold it and point the phone, or slide, to
+  move the PC's pointer; two fingers zoom. **Lock**, held for a moment, locks the PC, as Windows and L do.
 - **Playing** - VLC (up to 200 % loud), Spotify, Edge, Chrome and every other player Windows knows.
-- **Apps and tabs** - open windows, apps pinned to the taskbar, and the tabs of Edge and Chrome, to show, refresh or close.
+- **Apps and tabs** - small pictures of the open windows, the tabs of Edge and Chrome to show, refresh or close, and the
+  apps pinned to the taskbar.
 - **Films** - a folder of films (first D:\Movies, else Videos), with the places where VLC left them, sorted into shelves;
   films that belong together are one card.
   One that is still being downloaded has a shelf of its own until all of it is there; samples are left out.
@@ -54,6 +55,9 @@ from the browser's address bar, kept only in memory, and never leaves the PC.
   the key to everything.
 - Only the user of the PC writes shortcuts (`tiles.rs`). Only https:// addresses are opened, and the phone never gets them.
 - Private browser windows (InPrivate, Incognito) send neither their tabs nor their title.
+- Pictures of windows (`shots.rs`) are taken only while the phone shows that screen, are never written to a file by Red
+  Deck, and leave the phone's memory with that screen. There are none of private windows, of browsers whose private
+  windows cannot be told apart (all but Edge and Chrome), or of programs that forbid recording their window.
 - Without the firewall rule the program listens only on this PC itself (enough for a USB cable).
   "Allow on Wi-Fi" adds a rule for this one program file and devices on the same network.
 - VLC's remote control is bound to this PC and has a random password. The settings from before are

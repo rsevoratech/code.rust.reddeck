@@ -6,7 +6,7 @@
 param([switch]$Pictures, [string]$Exe = "$PSScriptRoot\..\pc\target\debug\RedDeck.exe", [switch]$NoTabs, [ValidateSet('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'remote', 'films', 'turn', 'lost')][string[]]$Only = @('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'remote', 'films', 'turn', 'lost'))
 $ErrorActionPreference = 'Stop'; . "$PSScriptRoot\hidden.ps1"
 $root = Split-Path $PSScriptRoot; $adb = "$root\.tools\sdk\platform-tools\adb.exe"; $app = 'com.rsevora.reddeck.preview'
-$tmp = Join-Path $env:TEMP "red-deck-ui-$PID"; New-Item -ItemType Directory "$tmp\films", "$tmp\pins" -Force | Out-Null
+$tmp = Join-Path $env:TEMP "red-deck-ui-$PID"; New-Item -ItemType Directory "$tmp\films\Other", "$tmp\films\Test", "$tmp\pins" -Force | Out-Null
 $Shots = if ($Pictures) { "$PSScriptRoot\shots" } else { $tmp }; New-Item -ItemType Directory $Shots -Force | Out-Null
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 $mine = @(); $deck = 0; $bad = 0; $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -46,8 +46,16 @@ function See($name, $ms = 4000) {
     $t = [Diagnostics.Stopwatch]::StartNew(); $was = ''
     while ($t.ElapsedMilliseconds -lt $ms) { $f = Find $name; $is = if ($f) { "$($f.L) $($f.T) $($f.R) $($f.B)" } else { '' }; if ($is -and $is -eq $was) { return $f }; $was = $is; Start-Sleep -Milliseconds 50 }
 }
+# The button with this name in the same line as the part with that one.
+function Beside($name, $button) {
+    $f = See $name; if (-not $f) { return $false }
+    foreach ($l in @(Screen | Select-Object -Skip 1)) { $p = $l.Split("`t"); if ($p.Count -ge 6 -and $p[4] -eq $button -and [int]$p[1] -le $f.Y -and [int]$p[3] -ge $f.Y) { Shell input tap ([int](([int]$p[0] + [int]$p[2]) / 2)) $f.Y; return $true } }
+    $false
+}
 function Gone($name, $ms = 4000) { Until $ms { (InFront) -and -not (Find $name) } }
 function Tap($name, $ms = 4000) { $f = See $name $ms; if (-not $f) { return $false }; Shell input tap $f.X $f.Y; $true }
+# From here on keys and taps reach what is chosen on the phone. It has to be the film of this test, never what the user plays.
+function Ours { if (-not (Until 6000 { (Find 'Test Film') -or (Find 'Other Film') })) { throw 'something else is chosen on the phone; stopped so that the players of the user are left alone' } }
 function Drag($x1, $y1, $x2, $y2, $ms) { Shell input swipe ([int]$x1) ([int]$y1) ([int]$x2) ([int]$y2) $ms }
 function Turn($sideways) { Adb shell settings put system user_rotation ([int]$sideways); if (-not (Until 5000 { (InFront) -and $script:lies -eq [bool]$sideways })) { throw 'the phone does not turn' }
     # The phone takes no touch until its turning picture is done.
@@ -61,15 +69,24 @@ try {
     $h = New-Object byte[] 44; [Text.Encoding]::ASCII.GetBytes('RIFF').CopyTo($h, 0); [BitConverter]::GetBytes([int]32000036).CopyTo($h, 4); [Text.Encoding]::ASCII.GetBytes('WAVEfmt ').CopyTo($h, 8)
     [BitConverter]::GetBytes([int]16).CopyTo($h, 16); $h[20] = 1; $h[22] = 1; [BitConverter]::GetBytes([int]8000).CopyTo($h, 24); [BitConverter]::GetBytes([int]8000).CopyTo($h, 28); $h[32] = 1; $h[34] = 8
     [Text.Encoding]::ASCII.GetBytes('data').CopyTo($h, 36); [BitConverter]::GetBytes([int]32000000).CopyTo($h, 40); $q = New-Object byte[] 1000000; for ($i = 0; $i -lt 1000000; $i++) { $q[$i] = 128 }
-    foreach ($f in "$tmp\films\Test.Film.2020.1080p.mkv", "$tmp\films\Other.Film.2021.2160p.mkv") { $s = [IO.File]::Open($f, 'Create'); $s.Write($h, 0, 44); for ($i = 0; $i -lt 32; $i++) { $s.Write($q, 0, 1000000) }; $s.Close() }
+    foreach ($f in "$tmp\films\Test\Test.Film.2020.1080p.mkv", "$tmp\films\Other\Other.Film.2021.2160p.mkv") { $s = [IO.File]::Open($f, 'Create'); $s.Write($h, 0, 44); for ($i = 0; $i -lt 32; $i++) { $s.Write($q, 0, 1000000) }; $s.Close() }
+    # Pictures painted here: a wide one for a film and a square one for a song.
+    Add-Type -AssemblyName System.Drawing
+    foreach ($a in @("$tmp\films\Other\poster.jpg", 1280, 720, 'SteelBlue', 'MidnightBlue'), @("$tmp\films\Test\poster.jpg", 1280, 720, 'SeaGreen', 'DarkSlateGray'), @("$tmp\cover.jpg", 640, 640, 'Orange', 'DeepPink')) {
+        $b = New-Object Drawing.Bitmap $a[1], $a[2]; $g = [Drawing.Graphics]::FromImage($b); $g.SmoothingMode = 'AntiAlias'
+        $g.FillRectangle((New-Object Drawing.Drawing2D.LinearGradientBrush (New-Object Drawing.Point 0, 0), (New-Object Drawing.Point 0, $a[2]), ([Drawing.Color]$a[3]), ([Drawing.Color]$a[4])), 0, 0, $a[1], $a[2])
+        $g.FillEllipse([Drawing.Brushes]::Moccasin, [int]($a[1] * .52), [int]($a[2] * .15), [int]($a[2] * .4), [int]($a[2] * .4))
+        for ($i = 0; $i -lt 90; $i++) { $g.DrawLine([Drawing.Pens]::Indigo, 0, [int]($a[2] * .7 + $i * 3), $a[1], [int]($a[2] * .6 + $i * 5)) }
+        $g.Dispose(); $b.Save($a[0], [Drawing.Imaging.ImageFormat]::Jpeg); $b.Dispose()
+    }
     # A download that is not finished: full size, nothing in it yet.
     $half = "$tmp\films\Half.Film.2022.1080p.mkv"; $s = [IO.File]::Open($half, 'Create'); $s.Write($h, 0, 44); $s.SetLength(40000000); $s.Close(); (Get-Item $half).LastWriteTime = (Get-Date).AddMinutes(-5)
     $n = 960000; $w = [IO.File]::Open("$tmp\silence.wav", 'Create'); [BitConverter]::GetBytes([int]($n + 36)).CopyTo($h, 4); [BitConverter]::GetBytes([int]$n).CopyTo($h, 40); $w.Write($h, 0, 44); $w.Write($q, 0, $n); $w.Close()
     "extraintf=http`nhttp-host=127.0.0.1`nhttp-port=48815`nhttp-password=test-only`n" | Out-File -Encoding ascii "$tmp\vlcrc"
     $l = (New-Object -ComObject WScript.Shell).CreateShortcut("$tmp\pins\Test pad.lnk"); $l.TargetPath = "$env:SystemRoot\System32\notepad.exe"; $l.Save()
     '<title>First page - Test site</title>one' | Out-File -Encoding ascii "$tmp\one.html"; '<title>Second page - Test site</title>two' | Out-File -Encoding ascii "$tmp\two.html"
-    $mine += [Hidden]::Start("`"$env:ProgramFiles\VideoLAN\VLC\vlc.exe`" -I dummy --dummy-quiet --no-one-instance --ignore-config --extraintf http --http-host 127.0.0.1 --http-port 48815 --http-password test-only --aout directsound --loop `"$tmp\films\Other.Film.2021.2160p.mkv`"")
-    $mine += (Start-Process -PassThru -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSScriptRoot\player.ps1`"", "`"$tmp\silence.wav`"", '-Seconds', '240', '-Paused').Id
+    $mine += [Hidden]::Start("`"$env:ProgramFiles\VideoLAN\VLC\vlc.exe`" -I dummy --dummy-quiet --no-one-instance --ignore-config --extraintf http --http-host 127.0.0.1 --http-port 48815 --http-password test-only --aout directsound --loop `"$tmp\films\Other\Other.Film.2021.2160p.mkv`"")
+    $mine += (Start-Process -PassThru -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSScriptRoot\player.ps1`"", "`"$tmp\silence.wav`"", '-Seconds', '240', '-Paused', '-Cover', "`"$tmp\cover.jpg`"").Id
     if (-not $NoTabs) { [void][Hidden]::Start("`"$edge`" --user-data-dir=`"$tmp\edge`" --no-first-run --no-default-browser-check --disable-extensions --disable-sync --disable-gpu --mute-audio `"$tmp\one.html`" `"$tmp\two.html`"") }
     New-Item -ItemType Directory "$tmp\data\shortcuts" | Out-Null; $wide = 'https://example.com/else?a=1&b=2'
     "Second | https://example.com/second | Second page`nElsewhere | $wide`nNotes | https://example.com/n`nMail | https://example.com/m`nMaps | https://example.com/p" | Out-File -Encoding utf8 "$tmp\data\shortcuts.txt"
@@ -90,12 +107,14 @@ try {
     Check 'scanning leads to the deck' ((See 'Apps and tabs' 15000) -ne $null)
     Check 'it opens with the shortcuts' ((See 'Elsewhere' 6000) -ne $null); [void](Tap 'Playing')
     # The film that plays is VLC's; choose it by its icon.
-    Hold; [void](Tap 'VLC' 15000); Shot 'playing'
-    Check 'the film has its clean name' ((See 'Other Film') -ne $null)
+    # A message that comes in on the phone may cover it for a while.
+    Hold; Check 'the film has its clean name' (Until 30000 { [void](Tap 'VLC' 6000); (See 'Other Film' 1500) -ne $null }); Shot 'playing'
+    Ours
     $ready = $watch.Elapsed.TotalSeconds
 
     # --- dragging
     if ($Only -contains 'drag') {
+    Ours
     function At($part) { $script:v = Vlc; Until 1500 { $script:v = Vlc; [math]::Abs($script:v.position - $part) -lt .03 } }
     $p = See 'Position'
     Drag ($p.L + $p.W * .1) $p.Y ($p.L + $p.W * .75) $p.Y 600; $ok = At .75; Check ("dragging the position to 75 % ({0:p0})" -f $v.position) $ok
@@ -103,12 +122,13 @@ try {
     Shell input motionevent DOWN ([int]($p.L + $p.W * .4)) $p.Y; Shell input motionevent MOVE ([int]($p.L + $p.W * .6)) $p.Y; Start-Sleep -Milliseconds 400; Shot 'dragging'
     $v = Vlc; Check ("nothing jumps before the finger is up ({0:p0})" -f $v.position) ($v.position -lt .45)
     Shell input motionevent UP ([int]($p.L + $p.W * .6)) $p.Y; $ok = At .6; Check ("it jumps when the finger is up ({0:p0})" -f $v.position) $ok
-    $o = See 'Volume'; $was = (Vlc).volume; Drag ($o.L + $o.W * .3) $o.Y ($o.L + $o.W * .6) $o.Y 600; $ok = Until 1500 { $script:v = Vlc; [math]::Abs(($v.volume - $was) / 256 - .6) -lt .08 }; Shot 'loud'
+    $o = See 'Volume'; $was = (Vlc).volume; Drag ($o.L + $o.W * .3) $o.Y ($o.L + $o.W * .6) $o.Y 600; $ok = Until 1500 { $script:v = Vlc; [math]::Abs(($v.volume - $was) / 256 - .6 * $o.W / ($o.W - 120)) -lt .08 }; Shot 'loud'
     Check ("dragging the volume above 100 % ({0} to {1} of 256)" -f $was, $v.volume) $ok
     Start-Sleep -Milliseconds 300; $v = Vlc; Shell input tap ([int]($o.L + $o.W * .95)) $o.Y; Start-Sleep -Milliseconds 500; Check 'a touch alone does not change the volume' ((Vlc).volume -eq $v.volume)
     }
     # --- taps
     if ($Only -contains 'taps') {
+    Ours
     $b = See 'Play'; Shell input tap $b.X $b.Y; Check 'play' (Until 2500 { (Vlc).state -eq 'playing' }); [void](See 'Pause'); Shell input tap $b.X $b.Y; Check 'pause' (Until 2500 { (Vlc).state -eq 'paused' }); [void](See 'Play')
     $a = (Vlc).time; Check 'forward 10 seconds' ((Tap 'Forward 10 seconds') -and (Until 2500 { [math]::Abs((Vlc).time - $a - 10) -le 1 }))
     Check 'back 10 seconds' ((Tap 'Back 10 seconds') -and (Until 2500 { [math]::Abs((Vlc).time - $a) -le 1 }))
@@ -131,9 +151,9 @@ try {
     if ($Only -contains 'swipe') {
     Shell input motionevent DOWN 700 540; Shell input motionevent MOVE 560 545; Shell input motionevent MOVE 420 545; Shot 'swiping'; Shell input motionevent MOVE 690 545; Shell input motionevent UP 690 545
     Start-Sleep -Milliseconds 600; Check 'a swipe taken back changes nothing' (((See 'Other Film') -ne $null) -and (Vlc).state -eq 'paused')
-    Drag 850 540 250 545 180; Check 'a swipe goes to the next player' ((Gone 'Other Film') -and (See 'Play') -ne $null)
+    Drag 850 540 250 545 180; Check 'a swipe goes to the next player' ((Gone 'Other Film') -and (Until 4000 { (Find 'Play') -or (Find 'Pause') })); Shot 'music'
     Drag 250 540 850 545 180; Check 'and one back returns' ((See 'Other Film') -ne $null)
-    $x = (Vlc).volume; Shell input keyevent KEYCODE_VOLUME_DOWN; Check 'the volume key turns the player down' (Until 2500 { (Vlc).volume -lt $x })
+    Ours; $x = (Vlc).volume; Shell input keyevent KEYCODE_VOLUME_DOWN; Check 'the volume key turns the player down' (Until 2500 { (Vlc).volume -lt $x })
     }
     # --- apps and tabs
     if ($Only -contains 'apps') {
@@ -141,6 +161,7 @@ try {
     Check 'a closed app is started' ((Tap 'Test pad') -and (Until 9000 { Get-CimInstance Win32_Process -Filter "Name='notepad.exe' and ParentProcessId=$deck" }))
     # Its icon opens the panel only once the phone knows of the window.
     function Windows { Until 9000 { $t = See 'Test pad' 1000; if ($t) { Drag $t.X $t.Y $t.X $t.Y 900 }; (See 'Close window' 1200) -ne $null } }
+    Check 'its window stands under what is open' (Until 9000 { $t = Find 'Test pad'; $t -and $t.W -gt 450 }); Start-Sleep -Milliseconds 800; Shot 'open'
     Check 'a long press shows its windows' (Windows); Shot 'windows'
     $c = Find 'Close window'
     if ($c) {
@@ -149,16 +170,18 @@ try {
         if (Find 'Close window') { [void](Gone 'Close window' 3000) }
     }
     if (-not $NoTabs) {
-        '<title>First page, newer - Test site</title>one' | Out-File -Encoding ascii "$tmp\one.html"; $f = See 'First page*'; Shell input tap 816 $f.Y
+        '<title>First page, newer - Test site</title>one' | Out-File -Encoding ascii "$tmp\one.html"; [void](Beside 'First page*' 'Refresh tab')
         Check 'a tab is refreshed' ((See 'First page, newer*' 8000) -ne $null); Shot 'tabs-new'
-        $f = See 'First page*'; Shell input tap 930 $f.Y
+        [void](Beside 'First page*' 'Close tab')
         Check 'the cross of a tab closes that tab only' ((Gone 'First page*' 6000) -and (See 'Second page*') -ne $null)
     }
     }
     # --- shortcuts
     if ($Only -contains 'tiles') {
     [void](Tap 'Shortcuts'); Shot 'tiles'
-    Check 'its lock reaches the PC' ((Tap 'Lock the PC') -and (Until 3000 { @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue)[-1] -eq 'Lock' }))
+    $l = See 'Lock the PC'; Shell input tap $l.X $l.Y; Start-Sleep -Milliseconds 900
+    Check 'a tap on the lock does nothing' (@(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue) -notcontains 'Lock')
+    Drag $l.X $l.Y $l.X $l.Y 1100; Check 'held it locks the PC' ((Until 3000 { @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue)[-1] -eq 'Lock' }))
     Check 'a shortcut opens its page' ((Tap 'Elsewhere') -and (Until 4000 { (Get-Content "$tmp\opened.txt" -ErrorAction SilentlyContinue) -eq $wide }))
     if (-not $NoTabs) { Check 'one that is open is marked' ((See 'Second, open' 20000) -ne $null); Shot 'tiles-open' }
     Turn 1; Check 'turning keeps the shortcuts' ((See 'Elsewhere') -ne $null); Shot 'wide-tiles'
@@ -186,6 +209,8 @@ try {
     }
     Shell input tap $p.X $p.Y; Check 'and then a tap clicks again' (Until 3000 { @(Hand)[-1] -eq 'Click' })
     Check 'the buttons' ((Tap 'Page back') -and (Until 2000 { @(Hand)[-1] -eq 'Back' }) -and (Tap 'Right click') -and (Until 2000 { @(Hand)[-1] -eq 'Menu' }))
+    # The remote does not say what plays; the shortcuts do.
+    Start-Sleep -Milliseconds 800; [void](Tap 'Back to the shortcuts'); Ours; [void](Tap 'Magic remote'); [void](See 'Pointer pad')
     $s = (Vlc).state; $b = Tap $(if ($s -eq 'playing') { 'Pause' } else { 'Play' }); $t = Until 3000 { (Vlc).state -ne $s }; Check "play and pause (was $s, is $((Vlc).state), button $(if ($b) { 'found' } else { 'not found' }))" ($b -and $t); Hold
     Start-Sleep -Milliseconds 800; Shell input keyevent KEYCODE_BACK; Check 'Back leads to the shortcuts' ((See 'Elsewhere') -ne $null)
     Turn 1; [void](Tap 'Magic remote'); Check 'it works sideways' ((See 'Pointer pad') -ne $null); Shot 'wide-remote'
@@ -204,7 +229,7 @@ try {
     # --- sideways
     if ($Only -contains 'turn') {
     [void](Tap 'Playing'); Turn 1; $p = See 'Position'; Shot 'wide-playing'; Check 'turning keeps the film' ($p -ne $null -and (See '*Film') -ne $null)
-    if ($p) { Drag ($p.L + $p.W * .1) $p.Y ($p.L + $p.W * .5) $p.Y 500; $ok = Until 1500 { $script:v = Vlc; [math]::Abs($v.position - .5) -lt .03 }; Check ("dragging the position sideways ({0:p0})" -f $v.position) $ok }
+    Ours; if ($p) { Drag ($p.L + $p.W * .1) $p.Y ($p.L + $p.W * .5) $p.Y 500; $ok = Until 1500 { $script:v = Vlc; [math]::Abs($v.position - .5) -lt .03 }; Check ("dragging the position sideways ({0:p0})" -f $v.position) $ok }
     [void](Tap 'Apps and tabs'); Check 'the apps are there sideways' ((See 'Test pad') -ne $null); Shot 'wide-tabs'; [void](Tap 'Films'); [void](See 'Other Film'); Shot 'wide-films'
     Check 'and a film opens sideways' ((Tap 'Other Film') -and (See '*on the PC') -ne $null); Shot 'wide-film'; Shell input keyevent KEYCODE_BACK
     Turn 0

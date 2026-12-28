@@ -1,9 +1,7 @@
 package com.rsevora.reddeck;
 
 import android.app.Dialog;
-import android.graphics.Bitmap;
-import android.graphics.drawable.BitmapDrawable;
-import android.graphics.drawable.Drawable;
+import android.content.res.ColorStateList;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -66,21 +64,7 @@ final class Sheet {
         }
     }
 
-    Sheet(Ui ui, String name, int icon) {
-        this(ui, name, icon == 0 ? null : tinted(ui, icon), icon != 0);
-    }
-
-    Sheet(Ui ui, String name, Bitmap icon) {
-        this(ui, name, icon == null ? null : new BitmapDrawable(ui.a.getResources(), icon), true);
-    }
-
-    private static Drawable tinted(Ui ui, int icon) {
-        Drawable d = ui.a.getDrawable(icon).mutate();
-        d.setTint(Ui.SOFT);
-        return d;
-    }
-
-    private Sheet(Ui ui, String name, Drawable icon, boolean titled) {
+    Sheet(Ui ui, String name) {
         this.ui = ui;
         dialog = new Dialog(ui.a, R.style.Sheet);
         dialog.setTitle(name);
@@ -93,15 +77,7 @@ final class Sheet {
         LinearLayout.LayoutParams g = ui.margins(ui.box(36, 4), 0, 0, 0, 16);
         g.gravity = Gravity.CENTER_HORIZONTAL;
         all.addView(grip, g);
-        if (titled) {
-            LinearLayout head = ui.row();
-            ImageView i = new ImageView(ui.a);
-            i.setImageDrawable(icon);
-            head.addView(i, ui.box(24, 24));
-            head.addView(ui.text(name, 20, Ui.INK, ui.strong, 2), ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 12, 0, 0, 0));
-            head.setMinimumHeight(ui.dp(40));
-            all.addView(head, ui.margins(ui.box(-1, -2), 8, 0, 8, 10));
-        }
+        all.addView(ui.text(name, 23, Ui.INK, ui.strong, 2), ui.margins(ui.box(-1, -2), 12, 8, 12, 16));
         scroll = new ScrollView(ui.a) {
             @Override
             protected void onMeasure(int w, int h) {
@@ -116,17 +92,19 @@ final class Sheet {
         dialog.setContentView(all);
     }
 
-    void line(String s, boolean on, Runnable r) {
+    /** The chosen one is filled with the colour of what plays. */
+    void line(String s, boolean on, int color, Runnable r) {
         LinearLayout l = ui.row();
         l.setPadding(ui.dp(16), 0, ui.dp(16), 0);
-        ui.press(l, on ? Ui.GLASS_ON : 0, 18, s, v -> {
+        ui.press(l, on ? color : 0, 20, s, v -> {
             r.run();
             dialog.dismiss();
         });
-        l.addView(ui.text(s, 17, Ui.INK, on ? ui.strong : ui.normal, 2), new LinearLayout.LayoutParams(0, -2, 1));
+        l.addView(ui.text(s, 17, on ? Ui.ON_LIGHT : Ui.INK, on ? ui.strong : ui.normal, 2), new LinearLayout.LayoutParams(0, -2, 1));
         if (on) {
             ImageView i = new ImageView(ui.a);
             i.setImageResource(R.drawable.ic_check);
+            i.setImageTintList(ColorStateList.valueOf(Ui.ON_LIGHT));
             l.addView(i, ui.box(22, 22));
         }
         body.addView(l, ui.margins(ui.box(-1, 56), 0, 2, 0, 2));

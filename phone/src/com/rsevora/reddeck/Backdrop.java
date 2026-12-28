@@ -3,20 +3,24 @@ package com.rsevora.reddeck;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.Shader;
 import android.os.SystemClock;
 import android.view.View;
 
-/** The ground of every screen: the cover, far out of focus, fading into the dark. */
+/** The ground of every screen: dark; while music plays its cover, far out of focus; a red glow where the phone waits. */
 final class Backdrop extends View {
     private static final int FADE = 420;
     private final Paint picture = new Paint(Paint.FILTER_BITMAP_FLAG), shade = new Paint();
     private final Rect to = new Rect();
     private Bitmap source, now, before;
     private long since;
+    private final Paint light = new Paint();
+    private boolean glow;
 
     Backdrop(Context c) {
         super(c);
@@ -28,6 +32,12 @@ final class Backdrop extends View {
         before = now;
         now = b == null ? null : soft(b);
         since = SystemClock.uptimeMillis();
+        invalidate();
+    }
+
+    void glow(boolean on) {
+        if (on == glow) return;
+        glow = on;
         invalidate();
     }
 
@@ -60,13 +70,22 @@ final class Backdrop extends View {
             p = q;
             q = t;
         }
+        // Lively, but never so light that white words are lost on it.
+        float[] c = new float[3];
+        for (int i = 0; i < p.length; i++) {
+            Color.colorToHSV(p[i], c);
+            c[1] = Math.min(1, c[1] * 1.2f);
+            c[2] = Math.min(.66f, c[2]);
+            p[i] = Color.HSVToColor(c);
+        }
         s.setPixels(p, 0, w, 0, 0, w, h);
         return s;
     }
 
     @Override
     protected void onSizeChanged(int w, int h, int ow, int oh) {
-        shade.setShader(new LinearGradient(0, 0, 0, h, new int[] {0x660d090a, 0x8c0d090a, 0xf00d090a}, new float[] {0, .5f, 1}, Shader.TileMode.CLAMP));
+        shade.setShader(new LinearGradient(0, 0, 0, h, new int[] {0x1a0d090a, 0x800d090a, 0xf50d090a}, new float[] {0, .55f, 1}, Shader.TileMode.CLAMP));
+        if (w > 0) light.setShader(new RadialGradient(w / 2f, h * .36f, Math.max(w, h) * .55f, new int[] {0x73ff5a4d, 0x2eff5a4d, 0}, new float[] {0, .45f, 1}, Shader.TileMode.CLAMP));
     }
 
     @Override
@@ -74,15 +93,16 @@ final class Backdrop extends View {
         float t = Math.min(1, (SystemClock.uptimeMillis() - since) / (float) FADE);
         to.set(-getWidth() / 10, -getHeight() / 10, getWidth() * 11 / 10, getHeight() * 11 / 10);
         c.drawColor(Ui.BASE);
+        if (glow) c.drawRect(0, 0, getWidth(), getHeight(), light);
         if (before != null && t < 1) draw(c, before, 1 - t);
         if (now != null) draw(c, now, t);
-        c.drawRect(0, 0, getWidth(), getHeight(), shade);
+        if (now != null || before != null) c.drawRect(0, 0, getWidth(), getHeight(), shade);
         if (t < 1) postInvalidateOnAnimation();
         else before = null;
     }
 
     private void draw(Canvas c, Bitmap b, float alpha) {
-        picture.setAlpha(Math.round(200 * alpha));
+        picture.setAlpha(Math.round(255 * alpha));
         c.drawBitmap(b, null, to, picture);
     }
 }

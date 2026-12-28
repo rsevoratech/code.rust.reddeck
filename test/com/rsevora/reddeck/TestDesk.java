@@ -28,6 +28,29 @@ public final class TestDesk {
         return null;
     }
 
+    private static int size;
+
+    /** How large the picture of a window is; 0 when there is none, -1 when the PC does not even answer. */
+    static int shot(TestPhone.Phone p, String id) throws InterruptedException {
+        while (p.wait("shot", 50) != null) { }
+        p.link.shot(id);
+        JSONObject m = p.wait("shot", 1500);
+        if (m == null || !m.getString("id").equals(id)) return size = -1;
+        if (m.isNull("data")) return size = 0;
+        byte[] b = java.util.Base64.getDecoder().decode(m.getString("data"));
+        return size = (b[0] & 255) == 0xff && (b[1] & 255) == 0xd8 ? b.length : -2;
+    }
+
+    static int privates(JSONObject m, boolean which) {
+        int n = 0;
+        JSONArray a = m.getJSONArray("apps");
+        for (int i = 0; i < a.length(); i++) {
+            JSONArray w = a.getJSONObject(i).getJSONArray("wins");
+            if (a.getJSONObject(i).getString("name").contains("Edge")) for (int k = 0; k < w.length(); k++) if (w.getJSONObject(k).getBoolean("private") == which) n++;
+        }
+        return n;
+    }
+
     static JSONObject tab(JSONObject m, String title) {
         JSONArray b = m.getJSONArray("browsers");
         for (int i = 0; i < b.length(); i++) {
@@ -69,6 +92,10 @@ public final class TestDesk {
         t = until(p, 9000, m -> find(m.getJSONArray("apps"), "id", id).getJSONArray("wins").length() == 1);
         TestPhone.check("a tap starts it (" + t + " ms)", t >= 0);
         if (t >= 0) {
+            JSONObject w = find(now.getJSONArray("apps"), "id", id).getJSONArray("wins").getJSONObject(0);
+            Thread.sleep(700); // until it has drawn itself
+            TestPhone.check("its window has a small picture (" + shot(p, w.getString("id")) + " bytes)", w.getBoolean("shot") && size > 500 && size < 80000);
+            TestPhone.check("no picture of a window that is not in the list", shot(p, "1") == -1 && shot(p, "desktop") == -1);
             p.link.desk("shut", find(now.getJSONArray("apps"), "id", id).getJSONArray("wins").getJSONObject(0).getString("id"));
             t = until(p, 6000, m -> find(m.getJSONArray("apps"), "id", id).getJSONArray("wins").length() == 0);
             TestPhone.check("the cross closes its window (" + t + " ms)", t >= 0);
@@ -77,7 +104,22 @@ public final class TestDesk {
         String one = "First page - Test site", two = "Second page - Test site";
         t = until(p, 25000, m -> tab(m, one) != null && tab(m, two) != null);
         TestPhone.check("both browser tabs are listed (" + t + " ms)", t >= 0);
+        if (t < 0) System.out.println("      there is: " + now.getJSONArray("apps") + now.getJSONArray("browsers")); // only windows of this test
         if (t >= 0) {
+            Predicate<JSONObject> there = m -> privates(m, true) == 1 && privates(m, false) == 1;
+            t = until(p, 15000, there);
+            TestPhone.check("the private window is known as one (" + t + " ms)", t >= 0);
+            JSONArray apps = now.getJSONArray("apps");
+            for (int k = 0; k < apps.length(); k++) {
+                JSONArray l = apps.getJSONObject(k).getJSONArray("wins");
+                if (!apps.getJSONObject(k).getString("name").contains("Edge")) continue;
+                for (int j = 0; j < l.length(); j++) {
+                    JSONObject w = l.getJSONObject(j);
+                    int n2 = shot(p, w.getString("id"));
+                    if (w.getBoolean("private")) TestPhone.check("there is no picture of it, and its name stays on the PC", n2 == -1 && !w.getBoolean("shot") && !now.toString().contains("Secret"));
+                    else TestPhone.check("the other one has a picture (" + n2 + " bytes)", n2 > 500);
+                }
+            }
             for (String title : new String[] {one, two}) {
                 p.link.desk("tab", tab(now, title).getString("id"));
                 t = until(p, 5000, m -> tab(m, title) != null && tab(m, title).getBoolean("on"));

@@ -2,8 +2,6 @@ package com.rsevora.reddeck;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.view.HapticFeedbackConstants;
@@ -11,7 +9,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 
-/** A line to move along: thin for the position, a filled pill with its icon inside for the volume. */
+/** A thin line to move along: the position, or the volume with its sign at the left. */
 final class Slide extends View {
     interface Moved {
         /** done is false while the finger is still down. */
@@ -24,9 +22,7 @@ final class Slide extends View {
     }
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF r = new RectF();
-    private final Path clip = new Path();
-    private final boolean pill;
+    private final boolean sound;
     private final Ui ui;
     private final Moved moved;
     private final Drawable loud, quiet;
@@ -36,13 +32,13 @@ final class Slide extends View {
     private int color = Ui.RED;
     private boolean held;
 
-    Slide(Ui ui, boolean pill, String name, Moved moved) {
+    Slide(Ui ui, boolean sound, String name, Moved moved) {
         super(ui.a);
         this.ui = ui;
-        this.pill = pill;
+        this.sound = sound;
         this.moved = moved;
-        loud = pill ? ui.a.getDrawable(R.drawable.ic_volume).mutate() : null;
-        quiet = pill ? ui.a.getDrawable(R.drawable.ic_muted).mutate() : null;
+        loud = sound ? ui.a.getDrawable(R.drawable.ic_volume).mutate() : null;
+        quiet = sound ? ui.a.getDrawable(R.drawable.ic_muted).mutate() : null;
         setContentDescription(name);
         setFocusable(true);
     }
@@ -53,6 +49,11 @@ final class Slide extends View {
 
     float part() {
         return part;
+    }
+
+    /** Where the line begins. */
+    private int from() {
+        return sound ? ui.dp(40) : 0;
     }
 
     void mark(float at) {
@@ -80,54 +81,46 @@ final class Slide extends View {
 
     @Override
     protected void onDraw(Canvas c) {
-        float w = getWidth(), h = getHeight();
-        if (pill) {
-            float k = h / 2;
-            r.set(0, 0, w, h);
-            clip.rewind();
-            clip.addRoundRect(r, k, k, Path.Direction.CW);
-            c.save();
-            c.clipPath(clip);
-            c.drawColor(Ui.GLASS);
-            p.setColor(held ? Ui.INK : 0xd9fff6f2);
-            c.drawRect(0, 0, w * part, h, p);
-            if (mark > 0) {
-                // Louder than the film itself is.
-                p.setColor(Ui.RED);
-                if (part > mark) c.drawRect(w * mark, 0, w * part, h, p);
-                p.setColor(0x80000000);
-                c.drawRect(w * mark - ui.dp(1), h * .3f, w * mark + ui.dp(1), h * .7f, p);
-            }
-            c.restore();
-            if (mark > 0 && (held || part > mark + .002f)) {
-                p.setTypeface(ui.strong);
-                p.setTextSize(ui.dp(15));
-                String n = Math.round(part / mark * 100) + "%";
-                float x = w - ui.dp(16) - p.measureText(n);
-                p.setColor(w * part > x + p.measureText(n) / 2 ? Ui.ON_LIGHT : Ui.INK);
-                c.drawText(n, x, h / 2 + ui.dp(5), p);
-            }
-            Drawable d = part < .005f ? quiet : loud;
-            int s = ui.dp(22), x = ui.dp(16), y = (int) (h - s) / 2;
-            d.setBounds(x, y, x + s, y + s);
-            d.setTint(w * part > x + s * .6f ? Ui.ON_LIGHT : Ui.INK);
-            d.draw(c);
-            return;
-        }
+        float l = from(), w = getWidth() - l, h = getHeight();
         // Grows a little under the finger.
         float want = held ? 1 : 0;
         grown += (want - grown) * .3f;
         if (Math.abs(want - grown) > .02f) postInvalidateOnAnimation();
         else grown = want;
-        float t = ui.dp(5 + 7 * grown), y = h / 2, x = Math.max(t, w * part);
+        float t = ui.dp(5 + 7 * grown), y = h / 2, top = y - t / 2, end = y + t / 2, x = Math.max(t, w * part);
         p.setColor(0x38fff6f2);
-        c.drawRoundRect(0, y - t / 2, w, y + t / 2, t, t, p);
-        p.setColor(color);
-        c.drawRoundRect(0, y - t / 2, x, y + t / 2, t, t, p);
-        if (grown < .98f) {
-            p.setColor(Ui.INK);
-            c.drawCircle(Math.min(w - ui.dp(7), Math.max(ui.dp(7), w * part)), y, ui.dp(7) * (1 - grown), p);
+        c.drawRoundRect(l, top, l + w, end, t, t, p);
+        if (!sound) {
+            p.setColor(color);
+            c.drawRoundRect(l, top, l + x, end, t, t, p);
+            if (grown < .98f) {
+                p.setColor(Ui.INK);
+                c.drawCircle(Math.min(w - ui.dp(7), Math.max(ui.dp(7), w * part)), y, ui.dp(7) * (1 - grown), p);
+            }
+            return;
         }
+        if (mark > 0 && part > mark) { // louder than the film itself is
+            p.setColor(Ui.RED);
+            c.drawRoundRect(l, top, l + x, end, t, t, p);
+        }
+        p.setColor(Ui.INK);
+        if (part > 0) c.drawRoundRect(l, top, l + (mark > 0 ? Math.min(x, w * mark) : x), end, t, t, p);
+        if (mark > 0) {
+            p.setColor(part > mark ? 0x80000000 : 0x80fff6f2);
+            c.drawRect(l + w * mark - ui.dp(1), y - ui.dp(5), l + w * mark + ui.dp(1), y + ui.dp(5), p);
+        }
+        if (held || mark > 0 && part > mark + .002f) {
+            p.setTypeface(ui.strong);
+            p.setTextSize(ui.dp(13));
+            p.setColor(Ui.INK);
+            String n = Math.round(part / (mark > 0 ? mark : 1) * 100) + "%";
+            c.drawText(n, l + w - p.measureText(n), y - ui.dp(11), p);
+        }
+        Drawable d = part < .005f ? quiet : loud;
+        int s = ui.dp(24), up = (int) (h - s) / 2;
+        d.setBounds(0, up, s, up + s);
+        d.setTint(Ui.SOFT);
+        d.draw(c);
     }
 
     @Override
@@ -139,7 +132,7 @@ final class Slide extends View {
                 before = part;
                 downX = e.getX();
                 // The volume moves from where it is, so a touch never makes it suddenly loud.
-                downPart = pill ? part : e.getX() / getWidth();
+                downPart = sound ? part : e.getX() / getWidth();
                 getParent().requestDisallowInterceptTouchEvent(true);
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 move(e, false);
@@ -166,7 +159,7 @@ final class Slide extends View {
 
     private void move(MotionEvent e, boolean done) {
         float was = part;
-        part = Math.max(0, Math.min(1, downPart + (e.getX() - downX) / getWidth()));
+        part = Math.max(0, Math.min(1, downPart + (e.getX() - downX) / (getWidth() - from())));
         if (mark > 0) {
             if (Math.abs(part - mark) < .02f && Math.abs(e.getX() - downX) > ui.dp(4)) part = mark; // 100 % is easy to hit
             if (part == mark && was != mark) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);

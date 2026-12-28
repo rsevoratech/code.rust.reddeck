@@ -139,17 +139,22 @@ impl Still {
         let (exif, color) = (ExifOrientationMode::IgnoreExifOrientation, ColorManagementMode::DoNotColorManage);
         let px = wait(self.decoder.GetPixelDataTransformedAsync(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, &f, exif, color), 8000)?;
         let px = px.DetachPixelData().ok()?;
-        let out = InMemoryRandomAccessStream::new().ok()?;
-        let e = wait(BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId().ok()?, &out), 3000)?;
-        e.SetPixelData(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, tw, th, 96.0, 96.0, &px).ok()?;
-        e.FlushAsync().and_then(|a| a.join()).ok()?;
-        let n = out.Size().ok()? as u32;
-        let r = DataReader::CreateDataReader(&out.GetInputStreamAt(0).ok()?).ok()?;
-        r.LoadAsync(n).and_then(|o| o.join()).ok()?;
-        let mut v = vec![0; n as usize];
-        r.ReadBytes(&mut v).ok()?;
-        comment(v, &format!("eye {} {}", self.eye[0], self.eye[1]))
+        comment(encode(&px, tw, th)?, &format!("eye {} {}", self.eye[0], self.eye[1]))
     }
+}
+
+/// Points in blue, green, red and nothing, as a JPEG.
+pub fn encode(px: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
+    let out = InMemoryRandomAccessStream::new().ok()?;
+    let e = wait(BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId().ok()?, &out), 3000)?;
+    e.SetPixelData(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, w, h, 96.0, 96.0, px).ok()?;
+    e.FlushAsync().and_then(|a| a.join()).ok()?;
+    let n = out.Size().ok()? as u32;
+    let r = DataReader::CreateDataReader(&out.GetInputStreamAt(0).ok()?).ok()?;
+    r.LoadAsync(n).and_then(|o| o.join()).ok()?;
+    let mut v = vec![0; n as usize];
+    r.ReadBytes(&mut v).ok()?;
+    Some(v)
 }
 
 /// Puts a comment right behind the start of a JPEG.

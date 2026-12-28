@@ -12,6 +12,7 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.drawable.GradientDrawable;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -62,15 +63,17 @@ public final class MainActivity extends Activity {
     private DeskScreen desk;
     private TilesScreen tiles;
     private RemoteScreen remote;
-    private LinearLayout nav, small;
-    private ImageView smallPlay;
+    private LinearLayout nav;
+    private View foot;
     private final ImageView[] tabs = new ImageView[SCREENS];
-    private Cover smallCover;
-    private TextView smallTitle, ways;
+    private TextView ways;
     private View waiting;
     private String note;
     private ScanView scan;
-    private static final int TILES = 0, PLAYING = 1, DESK = 2, FILMS = 3, SCREENS = 4;
+    static final int TILES = 0, PLAYING = 1;
+    private static final int DESK = 2, FILMS = 3, SCREENS = 4;
+    /** The room the floating bar takes: from below when upright, from the left when sideways. */
+    static final int UNDER = 100, SIDE = 92;
     /** Reached from the shortcuts, so it has no button of its own along the edge. */
     static final int REMOTE = 4;
     private int screen = TILES;
@@ -89,6 +92,8 @@ public final class MainActivity extends Activity {
             if (next == null) asked.remove(id);
         }
     };
+    /** Small pictures of open windows. Only kept here, and gone when the app is left. */
+    private final Map<String, Bitmap> shots = new HashMap<>();
     /** Pictures asked for already, from this phone's memory card or from the PC. */
     private final Set<String> asked = new HashSet<>();
     private final Map<String, String> tried = new LinkedHashMap<>();
@@ -120,6 +125,8 @@ public final class MainActivity extends Activity {
         @Override
         public void run() {
             if (screen == PLAYING && playing != null) playing.tick(current());
+            if (screen == TILES && tiles != null) tiles.tick(current());
+            if (screen == DESK && desk != null) desk.look();
             if ((screen == DESK || screen == TILES) && link != null && ++looked % (screen == DESK ? 5 : 10) == 0) link.desk(desk.tag());
             main.postDelayed(this, 500);
         }
@@ -210,7 +217,7 @@ public final class MainActivity extends Activity {
                 String t = m.optString("t");
                 byte[] data = m.isNull("data") ? null : bytes(m.optString("data"));
                 if (data != null && t.equals("icon")) b = icon(data, m.optInt("size"));
-                else if (data != null) b = picture(data, t.equals("pic"));
+                else if (data != null) b = picture(data, t.equals("pic") || t.equals("shot"));
                 if (b != null && t.equals("pic")) keep(m.optString("id"), data);
                 Bitmap picture = b;
                 ui(() -> take(m, picture));
@@ -254,6 +261,7 @@ public final class MainActivity extends Activity {
         if (link != null) link.stop();
         link = null;
         connected = false;
+        forget();
     }
 
     private void way(String way, String how) {
@@ -287,6 +295,11 @@ public final class MainActivity extends Activity {
                 lastDesk = m;
                 if (touching) waits = true;
                 else setDesk();
+                return;
+            case "shot":
+                if (b == null || screen != DESK) shots.remove(id);
+                else shots.put(id, b);
+                if (desk != null) desk.look();
                 return;
             case "note":
                 toast(m.optString("s"), R.drawable.ic_warn);
@@ -420,6 +433,21 @@ public final class MainActivity extends Activity {
         Bitmap b = icons.get(id);
         if (b == null && connected && link != null && asked.add("app " + id)) link.icon(id);
         return b;
+    }
+
+    private void forget() {
+        shots.clear();
+        if (desk != null) desk.forget();
+    }
+
+    Bitmap shot(String window) {
+        return shots.get(window);
+    }
+
+    boolean askShot(String window) {
+        if (!connected || link == null || screen != DESK) return false;
+        link.shot(window);
+        return true;
     }
 
     /** Whether the PC sent an icon, or said that there is none. */
@@ -617,40 +645,30 @@ public final class MainActivity extends Activity {
         stage.setClipChildren(false);
         for (int i = 0; i <= REMOTE; i++) stage.addView(view(i), Ui.fill());
 
-        small = ui.row();
-        small.setPadding(ui.dp(12), 0, ui.dp(12), 0);
-        ui.press(small, 0xf52a1f21, 28, "Playing now", v -> go(PLAYING));
-        small.setElevation(ui.dp(10));
-        smallCover = new Cover(this, ui.dp(14), false);
-        small.addView(smallCover, ui.box(48, 48));
-        smallTitle = ui.text("", 15, Ui.INK, ui.medium, 1);
-        small.addView(smallTitle, ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 12, 0, 8, 0));
-        smallPlay = ui.button(R.drawable.ic_play, "Play", 52, 30, 0, Ui.INK, v -> toggle());
-        small.addView(smallPlay, ui.box(52, 52));
-        FrameLayout.LayoutParams s = new FrameLayout.LayoutParams(-1, ui.dp(Dock.HEIGHT), Gravity.BOTTOM);
-        stage.addView(small, ui.margins(s, wide ? 8 : 28, 0, 28, wide ? 16 : 8));
+        // The pages go dark before they get to the bar.
+        foot = new View(this);
+        foot.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[] {Ui.BASE, 0xd90d090a, 0}));
+        stage.addView(foot, new FrameLayout.LayoutParams(-1, 0, Gravity.BOTTOM));
 
-        // Upright the screens are chosen along the lower edge, sideways along the left one.
+        // One bar for all pages, floating: along the lower edge, sideways along the left one.
         nav = wide ? ui.column() : ui.row();
         nav.setGravity(Gravity.CENTER);
+        nav.setBackground(ui.round(0xf52a2022, 32));
+        nav.setElevation(ui.dp(10));
+        nav.setClickable(true); // a touch beside a sign is not one for the page below
+        int in = ui.dp(5);
+        nav.setPadding(in, in, in, in);
         int[] signs = {R.drawable.ic_bolt, R.drawable.ic_wave, R.drawable.ic_apps, R.drawable.ic_film};
         String[] names = {"Shortcuts", "Playing", "Apps and tabs", "Films"};
         for (int i = 0; i < SCREENS; i++) {
             int to = i;
-            tabs[i] = ui.button(signs[i], names[i], 48, 26, 0, Ui.INK, v -> go(to));
-            tabs[i].setPadding(ui.dp(wide ? 15 : 24), ui.dp(wide ? 17 : 11), ui.dp(wide ? 15 : 24), ui.dp(wide ? 17 : 11));
-            nav.addView(tabs[i], ui.margins(wide ? ui.box(56, 60) : ui.box(74, 48), wide ? 0 : 5, wide ? 6 : 0, wide ? 0 : 5, wide ? 6 : 0));
+            tabs[i] = ui.button(signs[i], names[i], 52, 24, 0, Ui.INK, v -> go(to));
+            tabs[i].setPadding(ui.dp(wide ? 14 : 20), ui.dp(wide ? 18 : 14), ui.dp(wide ? 14 : 20), ui.dp(wide ? 18 : 14));
+            nav.addView(tabs[i], ui.margins(wide ? ui.box(52, 60) : ui.box(64, 52), wide || i == 0 ? 0 : 4, wide && i > 0 ? 4 : 0, 0, 0));
         }
-        LinearLayout all = wide ? ui.row() : ui.column();
-        all.setClipChildren(false);
-        if (wide) {
-            all.addView(nav, ui.box(84, -1));
-            all.addView(stage, new LinearLayout.LayoutParams(0, -1, 1));
-        } else {
-            all.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
-            all.addView(nav, ui.box(-1, 64));
-        }
-        page.addView(all, Ui.fill());
+        FrameLayout.LayoutParams n = new FrameLayout.LayoutParams(-2, -2, wide ? Gravity.START | Gravity.CENTER_VERTICAL : Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        stage.addView(nav, ui.margins(n, wide ? 16 : 0, 0, 0, wide ? 0 : 14));
+        page.addView(stage, Ui.fill());
         page.addView(waiting = connecting(), Ui.fill());
         if (lastFilms != null) films.set(lastFilms);
         setDesk();
@@ -689,6 +707,7 @@ public final class MainActivity extends Activity {
         int from = screen;
         screen = to;
         // A phone that is waved about must not turn its screen.
+        if (to != DESK) forget();
         if (to == REMOTE || from == REMOTE) setRequestedOrientation(to == REMOTE ? ActivityInfo.SCREEN_ORIENTATION_LOCKED : ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
         refresh();
         for (int i = 0; i < SCREENS; i++) {
@@ -723,42 +742,38 @@ public final class MainActivity extends Activity {
         follow();
         JSONObject p = current();
         Ui.show(waiting, !connected);
-        Ui.show(nav, connected);
+        Ui.show(nav, connected && screen != REMOTE);
+        Ui.show(foot, connected && screen != REMOTE && !wide);
         for (int i = 0; i <= REMOTE; i++) Ui.show(view(i), connected && screen == i);
         remote.shown(connected && screen == REMOTE);
         remote.playing(p == null ? null : (Boolean) p.optBoolean("on"));
-        backdrop.set(connected ? art(p) : null);
+        // Only a cover colours its page; a film's picture is large enough.
+        backdrop.set(connected && screen == PLAYING && p != null && !PlayingScreen.fills(p, art(p)) ? art(p) : null);
+        backdrop.glow(!connected);
         if (!connected) {
-            Ui.show(small, false);
             StringBuilder s = new StringBuilder();
             for (Map.Entry<String, String> w : tried.entrySet()) s.append(s.length() > 0 ? "\n" : "").append(w.getKey()).append(": ").append(w.getValue());
             ways.setText(s);
             return;
         }
         playing.update(players, p);
-        boolean mini = (screen == FILMS || screen == TILES) && p != null && !wide;
-        Ui.show(small, mini);
-        FrameLayout.LayoutParams f = (FrameLayout.LayoutParams) view(screen).getLayoutParams();
-        int under = mini ? ui.dp(Dock.HEIGHT + 12) : 0, clock = wide ? 0 : page.getPaddingTop(), above = screen == FILMS ? -clock : 0;
-        playing.above(clock);
+        tiles.playing(p);
+        // Films and the remote reach behind the system's bars.
+        int left = page.getPaddingLeft(), top = page.getPaddingTop(), right = page.getPaddingRight(), bottom = page.getPaddingBottom(), clock = wide ? 0 : top;
+        playing.edges(left, top, bottom);
         films.above(clock);
-        if (f.bottomMargin != under || f.topMargin != above) {
-            f.bottomMargin = under;
-            f.topMargin = above;
-            view(screen).setLayoutParams(f);
-        }
-        if (p == null) return;
-        // A film's picture is shown as wide as it is.
-        Bitmap b = art(p);
-        int across = ui.dp(b != null && b.getWidth() > b.getHeight() * 1.3f ? 80 : 48);
-        if (smallCover.getLayoutParams().width != across) {
-            smallCover.getLayoutParams().width = across;
-            smallCover.requestLayout();
-        }
-        smallCover.set(b != null ? b : icon(chosen), null, null);
-        smallTitle.setText(p.optString("title").isEmpty() ? p.optString("name") : p.optString("title"));
-        smallPlay.setImageResource(p.optBoolean("on") ? R.drawable.ic_pause : R.drawable.ic_play);
-        smallPlay.setContentDescription(p.optBoolean("on") ? "Pause" : "Play");
+        remote.edges(left, top, right, bottom);
+        place(films.view, -1, 0, -clock, 0, 0);
+        place(remote.view, -1, -left, -top, -right, -bottom);
+        place(foot, ui.dp(UNDER + 10) + bottom, -left, 0, -right, -bottom);
+    }
+
+    private static void place(View v, int high, int left, int top, int right, int bottom) {
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) v.getLayoutParams();
+        if (p.height == high && p.leftMargin == left && p.topMargin == top && p.rightMargin == right && p.bottomMargin == bottom) return;
+        p.height = high;
+        p.setMargins(left, top, right, bottom);
+        v.setLayoutParams(p);
     }
 
     private View connecting() {
@@ -812,27 +827,49 @@ public final class MainActivity extends Activity {
     private void showStart(String note) {
         this.note = note;
         leaveDeck();
+        backdrop.glow(true);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
         boolean wide = isWide(getResources().getConfiguration());
-        LinearLayout l = wide ? ui.row() : ui.column();
-        l.setPadding(ui.dp(32), ui.dp(wide ? 16 : 24), ui.dp(wide ? 64 : 32), ui.dp(wide ? 16 : 48));
-        LinearLayout mid = ui.column();
-        mid.setGravity(Gravity.CENTER);
+        FrameLayout logo = new FrameLayout(this);
+        logo.setBackground(ui.round(0xff241416, 42));
+        logo.setElevation(ui.dp(16));
         ImageView i = new ImageView(this);
-        i.setImageResource(note == null ? R.drawable.ic_pc : R.drawable.ic_warn);
-        i.setImageTintList(ColorStateList.valueOf(note == null ? Ui.INK : Ui.RED));
-        i.setBackground(ui.round(Ui.GLASS, 44));
-        int p = ui.dp(34);
-        i.setPadding(p, p, p, p);
-        if (!wide) mid.addView(i, ui.box(132, 132));
-        mid.addView(ui.text("Red Deck", 38, Ui.INK, ui.strong, 1), ui.margins(ui.box(-2, -2), 0, 28, 0, 12));
-        TextView t = ui.text(note != null ? note : "Press \"Pair a phone\" in Red Deck on the PC, then scan the code it shows.", 17, Ui.SOFT, ui.normal, 6);
+        i.setImageResource(R.drawable.icon_front);
+        i.setScaleX(1.3f);
+        i.setScaleY(1.3f);
+        logo.addView(i, Ui.fill());
+        LinearLayout words = ui.column();
+        words.setGravity(Gravity.CENTER);
+        words.addView(ui.text("Red Deck", 40, Ui.INK, ui.strong, 1), ui.box(-2, -2));
+        TextView t = ui.text(note != null ? note : "Press \"Pair a phone\" on the PC, then scan the code it shows", 17, note != null ? Ui.INK : Ui.SOFT, ui.normal, 6);
         t.setGravity(Gravity.CENTER);
-        mid.addView(t);
-        l.addView(mid, wide ? new LinearLayout.LayoutParams(0, -1, 1) : new LinearLayout.LayoutParams(-1, 0, 1));
-        LinearLayout.LayoutParams b = ui.box(92, 92);
-        b.gravity = Gravity.CENTER;
-        l.addView(ui.button(R.drawable.ic_scan, "Scan the code", 92, 42, Ui.RED, Ui.ON_LIGHT, v -> askCamera()), b);
+        words.addView(t, ui.margins(ui.box(-2, -2), 0, 12, 0, 0));
+        LinearLayout go = ui.row();
+        go.setGravity(Gravity.CENTER);
+        ui.press(go, Ui.INK, 32, "Scan the code", v -> askCamera());
+        ImageView s = new ImageView(this);
+        s.setImageResource(R.drawable.ic_scan);
+        s.setImageTintList(ColorStateList.valueOf(Ui.ON_LIGHT));
+        go.addView(s, ui.box(26, 26));
+        go.addView(ui.text("Scan the code", 18, Ui.ON_LIGHT, ui.strong, 1), ui.margins(ui.box(-2, -2), 12, 0, 0, 0));
+
+        LinearLayout l = wide ? ui.row() : ui.column();
+        l.setGravity(Gravity.CENTER);
+        l.setPadding(ui.dp(24), ui.dp(16), ui.dp(24), ui.dp(wide ? 16 : 40));
+        l.setClipToPadding(false);
+        if (wide) {
+            l.addView(logo, ui.box(168, 168));
+            LinearLayout right = ui.column();
+            right.addView(words, ui.margins(ui.box(-1, -2), 0, 0, 0, 24));
+            right.addView(go, ui.box(-1, 64));
+            l.addView(right, ui.margins(ui.box(330, -2), 56, 0, 0, 0));
+        } else {
+            l.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 9));
+            l.addView(logo, ui.box(156, 156));
+            l.addView(words, ui.margins(ui.box(-1, -2), 16, 36, 16, 0));
+            l.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 11));
+            l.addView(go, ui.box(-1, 64));
+        }
         page.addView(l, Ui.fill());
     }
 
@@ -849,6 +886,7 @@ public final class MainActivity extends Activity {
 
     private void showScan() {
         leaveDeck();
+        backdrop.glow(false);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT); // the camera's picture is an upright one
         ScanFrame frame = new ScanFrame(this);
         ImageView sign = new ImageView(this);

@@ -8,6 +8,7 @@ mod hub;
 mod media;
 mod net;
 mod setup;
+mod shots;
 mod still;
 mod store;
 mod system;
@@ -127,7 +128,9 @@ fn main() {
     let a = app.clone();
     std::thread::spawn(move || films::run(a, dir, films_rx));
     let (a, pins) = (app.clone(), test_arg("--pins").map(PathBuf::from).or_else(desk::default_pins));
-    std::thread::spawn(move || desk::run(a, pins, desk_rx));
+    let (shots_tx, shots_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || shots::run(shots_rx));
+    std::thread::spawn(move || desk::run(a, pins, desk_rx, shots_tx));
     vlc::ensure_link();
     if let Err(e) = ui::run(app, quiet) {
         stop(&format!("The window could not be opened.\n{e}"));

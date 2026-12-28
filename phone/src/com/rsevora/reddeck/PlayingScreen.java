@@ -1,5 +1,6 @@
 package com.rsevora.reddeck;
 
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
@@ -10,6 +11,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -20,20 +22,20 @@ import org.json.JSONObject;
 
 /**
  * What plays now: its picture, and every control within reach of a thumb. A film or a wide picture fills the upper part
- * of the screen, a cover floats there.
+ * of the screen, or sideways its left half; a cover floats there. Several players are chosen at the top.
  */
 final class PlayingScreen {
     final FrameLayout view;
     private final MainActivity app;
     private final Ui ui;
     private final LinearLayout body, tools;
-    private final Dock dock;
+    private final Players players;
+    private final boolean wide;
     private final View left;
     private final FrameLayout empty;
     private final Cover cover;
-    /** Only upright; sideways the cover has the height of the screen anyway. */
     private final Fade large;
-    private int above;
+    private final int[] edge = new int[3];
     private final TextView title, by, now, length, hint, bubble;
     private final View times;
     private final Slide seek, volume;
@@ -46,36 +48,41 @@ final class PlayingScreen {
     PlayingScreen(MainActivity app, Ui ui, boolean wide) {
         this.app = app;
         this.ui = ui;
+        this.wide = wide;
         note = app.getDrawable(R.drawable.ic_note).mutate();
         // Upright everything is one column; sideways the cover stands left, the controls right of it.
         LinearLayout all = wide ? ui.row() : ui.column();
         view = new FrameLayout(app);
         view.setClipChildren(false);
-        large = wide ? null : new Fade(app, false);
-        if (large != null) view.addView(large, new FrameLayout.LayoutParams(-1, ui.dp(400), Gravity.TOP));
+        large = new Fade(app, wide ? Fade.RIGHT : Fade.DOWN);
+        view.addView(large, new FrameLayout.LayoutParams(-1, ui.dp(400), Gravity.TOP | Gravity.LEFT));
         view.addView(all, Ui.fill());
-        all.setPadding(ui.dp(wide ? 8 : 28), ui.dp(wide ? 16 : 8), ui.dp(28), ui.dp(wide ? 16 : 8));
+        all.setClipToPadding(false); // the players reach a little further out
+        all.setPadding(ui.dp(wide ? MainActivity.SIDE : 28), ui.dp(wide ? 14 : 8), ui.dp(28), ui.dp(wide ? 14 : MainActivity.UNDER - 12));
         LinearLayout left = wide ? ui.column() : all, right = wide ? ui.column() : all;
         this.left = wide ? left : null;
         if (wide) {
-            all.addView(left, new LinearLayout.LayoutParams(0, -1, 42));
+            all.addView(left, new LinearLayout.LayoutParams(0, -1, 47));
             right.setGravity(Gravity.CENTER_VERTICAL);
-            all.addView(right, ui.margins(new LinearLayout.LayoutParams(0, -1, 58), 28, 0, 0, 0));
+            all.addView(right, ui.margins(new LinearLayout.LayoutParams(0, -1, 53), 28, 0, 0, 0));
         }
-        dock = new Dock(ui, (id, longer) -> app.choose(id));
+        players = new Players();
+        LinearLayout.LayoutParams at = ui.margins(ui.box(-2, 44), 0, 0, wide ? 0 : -12, 0);
+        at.gravity = wide ? Gravity.START : Gravity.END;
+        left.addView(players, at);
 
         body = ui.column();
         body.setGravity(Gravity.CENTER_VERTICAL);
         cover = new Cover(app, ui.dp(28), true);
-        left.addView(cover, ui.margins(new LinearLayout.LayoutParams(-1, 0, 1), 0, 0, 0, wide ? 12 : 4));
+        left.addView(cover, ui.margins(new LinearLayout.LayoutParams(-1, 0, 1), 0, wide ? 0 : 8, 0, 4));
         right.addView(body, new LinearLayout.LayoutParams(-1, -2));
         cover.setOnTouchListener(new Swipe());
         cover.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> v.post(this::fit));
         cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
 
-        title = ui.text("", wide ? 24 : 26, Ui.INK, ui.strong, wide ? 1 : 2);
+        title = ui.text("", wide ? 23 : 28, Ui.INK, ui.strong, 2);
         by = ui.text("", 16, Ui.SOFT, ui.normal, 1);
-        body.addView(title, ui.margins(ui.box(-1, -2), 0, 8, 0, 6));
+        body.addView(title, ui.margins(ui.box(-1, -2), 0, wide ? 0 : 8, 0, 6));
         body.addView(by);
 
         LinearLayout t = ui.column();
@@ -99,12 +106,12 @@ final class PlayingScreen {
                 bubble(false, part);
             }
         });
-        t.addView(seek, ui.box(-1, 40));
+        t.addView(seek, ui.box(-1, wide ? 34 : 40));
         LinearLayout line = ui.row();
         line.addView(now, new LinearLayout.LayoutParams(0, -2, 1));
         line.addView(length);
         t.addView(line);
-        body.addView(t, ui.margins(ui.box(-1, -2), 0, 10, 0, 0));
+        body.addView(t, ui.margins(ui.box(-1, -2), 0, wide ? 4 : 10, 0, 0));
         bubble = ui.text("", 22, Ui.ON_LIGHT, ui.strong, 1);
         bubble.setGravity(Gravity.CENTER);
         bubble.setBackground(ui.round(Ui.INK, 22));
@@ -122,12 +129,14 @@ final class PlayingScreen {
         skip = ui.button(R.drawable.ic_skip10, "Forward 10 seconds", 56, 36, 0, Ui.INK, v -> app.skip(10000));
         next = ui.button(R.drawable.ic_next, "Next", 48, 30, 0, Ui.INK, v -> app.act("next", null));
         View[] order = {prev, back, play, skip, next};
-        float[] size = {48, 56, 84, 56, 48};
+        float[] size = {48, 56, wide ? 72 : 84, 56, 48};
+        int in = ui.dp(wide ? 17 : 21);
+        play.setPadding(in, in, in, in);
         for (int i = 0; i < 5; i++) {
             if (i > 0) moves.addView(new View(app), new LinearLayout.LayoutParams(0, 1, 1));
             moves.addView(order[i], ui.box(size[i], size[i]));
         }
-        body.addView(moves, ui.margins(ui.box(-1, -2), 0, wide ? 8 : 12, 0, wide ? 12 : 16));
+        body.addView(moves, ui.margins(ui.box(-1, -2), 0, wide ? 4 : 12, 0, wide ? 4 : 10));
 
         tools = ui.row();
         volume = new Slide(ui, true, "Volume", new Slide.Moved() {
@@ -144,18 +153,17 @@ final class PlayingScreen {
                 to(part, true); // it was heard already, so it has to be put back
             }
         });
-        tools.addView(volume, new LinearLayout.LayoutParams(0, ui.dp(54), 1));
+        body.addView(volume, ui.box(-1, wide ? 40 : 46));
         subs = tool(R.drawable.ic_subs, "Subtitles", v -> pick("subs", "Subtitles", true));
         audio = tool(R.drawable.ic_note, "Audio track", v -> pick("audio", "Audio track", false));
         full = tool(R.drawable.ic_full, "Full screen", v -> app.act("full", null));
-        body.addView(tools, ui.margins(ui.box(-1, 54), 0, 0, 0, wide ? 0 : 12));
+        body.addView(tools, ui.box(-1, wide ? 44 : 50));
         hint = ui.text("Position and subtitles work after VLC is closed and opened once.", 13, Ui.SOFT, ui.normal, 2);
         hint.setGravity(Gravity.CENTER);
-        body.addView(hint, ui.margins(ui.box(-1, -2), 0, wide ? 8 : 0, 0, 12));
+        body.addView(hint, ui.margins(ui.box(-1, -2), 0, 4, 0, wide ? 0 : 8));
 
         empty = new FrameLayout(app);
         right.addView(empty, new LinearLayout.LayoutParams(-1, 0, 1));
-        left.addView(dock, ui.box(-1, Dock.HEIGHT));
         LinearLayout quiet = ui.column();
         quiet.setGravity(Gravity.CENTER);
         ImageView i = new ImageView(app);
@@ -167,26 +175,30 @@ final class PlayingScreen {
         empty.addView(quiet, Ui.fill());
     }
 
-    /** How far the clock's bar reaches down; the large picture begins behind it. */
-    void above(int n) {
-        if (above == n) return;
-        above = n;
+    /** How wide the system's bars are at the left, the top and the bottom; the large picture begins behind them. */
+    void edges(int left, int top, int bottom) {
+        if (edge[0] == left && edge[1] == top && edge[2] == bottom) return;
+        edge[0] = left;
+        edge[1] = top;
+        edge[2] = bottom;
         fit();
     }
 
     private void fit() {
-        if (large == null || cover.getHeight() == 0) return;
+        if (cover.getHeight() == 0) return;
         FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) large.getLayoutParams();
-        int high = above + cover.getBottom() + ui.dp(44);
-        if (p.height == high && p.topMargin == -above) return;
+        int high = edge[1] + (wide ? view.getHeight() + edge[2] : cover.getBottom() + ui.dp(44)), across = wide ? edge[0] + view.getWidth() * 62 / 100 : -1;
+        if (p.height == high && p.width == across && p.topMargin == -edge[1] && p.leftMargin == -edge[0]) return;
         p.height = high;
-        p.topMargin = -above;
+        p.width = across;
+        p.topMargin = -edge[1];
+        p.leftMargin = -edge[0];
         large.setLayoutParams(p);
     }
 
     /** A cover is square; what is wide, and every film, may fill the width. */
-    private boolean fills(JSONObject p, Bitmap art) {
-        return large != null && art != null && (!p.optString("film").isEmpty() || art.getWidth() >= 480 && art.getWidth() > art.getHeight() * 1.4f);
+    static boolean fills(JSONObject p, Bitmap art) {
+        return art != null && (!p.optString("film").isEmpty() || art.getWidth() >= 480 && art.getWidth() > art.getHeight() * 1.4f);
     }
 
     private void bubble(boolean on, float part) {
@@ -214,7 +226,7 @@ final class PlayingScreen {
                     moved = false;
                     speed = VelocityTracker.obtain();
                     v.animate().cancel();
-                    if (large != null) large.animate().cancel();
+                    large.animate().cancel();
                     break;
                 case MotionEvent.ACTION_MOVE:
                     if (!moved && Math.hypot(dx, dy) > slop) moved = true;
@@ -249,7 +261,6 @@ final class PlayingScreen {
 
         private void move(View v, float x, float alpha) {
             for (View o : new View[] {v, large}) {
-                if (o == null) continue;
                 o.setTranslationX(x);
                 o.setAlpha(alpha);
             }
@@ -258,26 +269,28 @@ final class PlayingScreen {
         private void end(View v) {
             speed.recycle();
             for (View o : new View[] {v, large}) {
-                if (o != null) o.animate().translationX(0).alpha(1).setDuration(240).setInterpolator(new android.view.animation.DecelerateInterpolator(2));
+                o.animate().translationX(0).alpha(1).setDuration(240).setInterpolator(new android.view.animation.DecelerateInterpolator(2));
             }
         }
     }
 
     private ImageView tool(int icon, String name, View.OnClickListener c) {
-        ImageView b = ui.button(icon, name, 54, 24, Ui.GLASS, Ui.INK, c);
-        tools.addView(b, ui.margins(ui.box(54, 54), 8, 0, 0, 0));
+        ImageView b = ui.button(icon, name, 48, 24, 0, Ui.INK, c);
+        b.setPadding(0, 0, 0, 0);
+        b.setScaleType(ImageView.ScaleType.CENTER);
+        tools.addView(b, new LinearLayout.LayoutParams(0, -1, 1));
         return b;
     }
 
     void update(List<JSONObject> all, JSONObject p) {
-        showPlayers(all, p);
+        players.set(all, p);
         Ui.show(empty, p == null);
         Ui.show(body, p != null);
         Ui.show(cover, p != null);
-        Ui.show(dock, p != null);
+        Ui.show(players, p != null);
         if (left != null) Ui.show(left, p != null);
         if (p == null) {
-            if (large != null) Ui.show(large, false);
+            Ui.show(large, false);
             return;
         }
         String id = p.optString("id");
@@ -286,10 +299,8 @@ final class PlayingScreen {
         cover.set(art, app.icon(id), note);
         boolean fills = fills(p, art);
         cover.bare(fills);
-        if (large != null) {
-            Ui.show(large, fills);
-            if (fills) large.set(art, 0);
-        }
+        Ui.show(large, fills);
+        if (fills) large.set(art, 0);
         String name = p.optString("title");
         text(title, name.isEmpty() ? p.optString("name") : name);
         text(by, p.optString("by"));
@@ -309,6 +320,7 @@ final class PlayingScreen {
         Ui.show(audio, any(p, "audio"));
         Ui.show(full, !p.isNull("full"));
         full.setImageResource(p.optBoolean("full") ? R.drawable.ic_small : R.drawable.ic_full);
+        Ui.show(tools, any(p, "subs") || any(p, "audio") || !p.isNull("full"));
         Ui.show(volume, !p.isNull("vol"));
         Ui.show(hint, p.optBoolean("basic"));
         if (SystemClock.elapsedRealtime() - volumeAt > 1200) {
@@ -342,13 +354,57 @@ final class PlayingScreen {
         return p.optJSONArray(list) != null && p.optJSONArray(list).length() > 0;
     }
 
-    private void showPlayers(List<JSONObject> all, JSONObject chosen) {
-        List<Dock.Item> l = new ArrayList<>();
-        for (JSONObject p : all) {
-            boolean on = p.optBoolean("on");
-            l.add(new Dock.Item(p.optString("id"), p.optString("name"), app.icon(p.optString("id")), p == chosen, on ? 1 : 0, false));
+    /** The players in one small pill: the chosen one with its name, the others as their signs. One alone is only named. */
+    private final class Players extends HorizontalScrollView {
+        private final LinearLayout line = ui.row();
+        private String shape = "";
+
+        Players() {
+            super(app);
+            setHorizontalScrollBarEnabled(false);
+            line.setPadding(ui.dp(4), 0, ui.dp(4), 0);
+            addView(line, new LayoutParams(-2, -1));
         }
-        dock.set(l);
+
+        /** Rebuilt only when something in it changed, so a tap is never lost. */
+        void set(List<JSONObject> all, JSONObject chosen) {
+            StringBuilder s = new StringBuilder();
+            for (JSONObject p : all) {
+                String id = p.optString("id");
+                s.append(id).append(p.optString("name")).append(p == chosen).append(p.optBoolean("on")).append(app.icon(id) != null).append('|');
+            }
+            if (s.toString().equals(shape)) return;
+            shape = s.toString();
+            line.removeAllViews();
+            boolean several = all.size() > 1;
+            setBackground(several ? ui.round(0xb3171012, 22) : null);
+            setClipToOutline(several);
+            for (JSONObject p : all) line.addView(one(p, p == chosen, several), ui.margins(ui.box(-2, 36), 1, 0, 1, 0));
+        }
+
+        private View one(JSONObject p, boolean chosen, boolean several) {
+            String id = p.optString("id"), name = p.optString("name");
+            LinearLayout l = ui.row();
+            l.setGravity(Gravity.CENTER);
+            l.setPadding(ui.dp(9), 0, ui.dp(chosen ? 14 : 9), 0);
+            ui.press(l, chosen && several ? Ui.INK : 0, 18, name, v -> app.choose(id));
+            l.setSelected(chosen);
+            ImageView i = new ImageView(app);
+            Bitmap b = app.icon(id);
+            if (b != null) i.setImageBitmap(b);
+            else {
+                i.setImageResource(R.drawable.ic_wave);
+                if (chosen && several) i.setImageTintList(ColorStateList.valueOf(Ui.ON_LIGHT));
+            }
+            i.setAlpha(chosen || p.optBoolean("on") ? 1 : .6f);
+            l.addView(i, ui.box(22, 22));
+            if (chosen) {
+                TextView t = ui.text(name, 15, several ? Ui.ON_LIGHT : Ui.INK, ui.strong, 1);
+                t.setMaxWidth(ui.dp(150));
+                l.addView(t, ui.margins(ui.box(-2, -2), 8, 0, 0, 0));
+            }
+            return l;
+        }
     }
 
     private void pick(String action, String head, boolean off) {
@@ -358,11 +414,12 @@ final class PlayingScreen {
         String id = p.optString("id");
         // VLC does not say which one is on; only a choice made here is known.
         int is = p.isNull(action + "On") ? Integer.MIN_VALUE : p.optInt(action + "On");
-        Sheet s = new Sheet(ui, head, action.equals("subs") ? R.drawable.ic_subs : R.drawable.ic_note);
-        if (off) s.line("Off", is == -1, () -> app.send(id, action, -1));
+        Sheet s = new Sheet(ui, head);
+        int color = Ui.accent(app.art(p));
+        if (off) s.line("Off", is == -1, color, () -> app.send(id, action, -1));
         for (int i = 0; i < a.length(); i++) {
             int n = a.optJSONArray(i).optInt(0);
-            s.line(a.optJSONArray(i).optString(1), is == n, () -> app.send(id, action, n));
+            s.line(a.optJSONArray(i).optString(1), is == n, color, () -> app.send(id, action, n));
         }
         s.show();
     }

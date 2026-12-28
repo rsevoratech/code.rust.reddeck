@@ -158,6 +158,11 @@ final class Link {
         ask("icon", "id", app, null);
     }
 
+    /** A small picture of an open window. */
+    void shot(String window) {
+        ask("shot", "id", window, null);
+    }
+
     void desk(String action, String id) {
         ask("desk-do", "id", id, action);
     }

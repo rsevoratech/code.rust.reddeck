@@ -3,13 +3,14 @@
 //! Nothing is looked up unless the phone shows this screen.
 use crate::audio;
 use crate::net::{App, Client};
+use crate::shots::Ask;
 use crate::tiles::{self, Tile, Tiles};
 use crate::util::{b64, sha256, wide};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, PROPERTYKEY, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
@@ -31,6 +32,8 @@ pub enum Msg {
     /// Send the list, unless the phone already has this one.
     Look(Arc<Client>, String),
     Icon(Arc<Client>, String),
+    /// A small picture of a window.
+    Shot(Arc<Client>, String),
     Do(Arc<Client>, Do),
 }
 
@@ -72,6 +75,8 @@ struct Win {
     title: String,
     /// A private browser window: neither its title nor its tabs leave this PC.
     private: bool,
+    /// Whether the phone may have a picture of it: never one of a private window, nor of one that could be.
+    shown: bool,
 }
 
 impl Win {
@@ -223,6 +228,12 @@ fn browser(source: &str) -> bool {
 
 fn is_private(name: &str) -> bool {
     name.contains("InPrivate") || name.contains("(Incognito)")
+}
+
+/// Browsers whose private windows cannot be told from the others here, so there are no pictures of them at all.
+fn unsure(source: &str) -> bool {
+    let s = source.to_lowercase();
+    ["firefox", "mozilla", "brave", "opera", "vivaldi", "tor browser", "browser", "iexplore", "arc.exe", "chromium"].iter().any(|b| s.contains(b))
 }
 
 /// Brings a window to the front. False when Windows did not let it.
@@ -489,7 +500,7 @@ impl Desk {
     }
 }
 
-pub fn run(app: Arc<App>, pins: Option<PathBuf>, rx: Receiver<Msg>) {
+pub fn run(app: Arc<App>, pins: Option<PathBuf>, rx: Receiver<Msg>, shots: Sender<Ask>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
@@ -528,6 +539,11 @@ pub fn run(app: Arc<App>, pins: Option<PathBuf>, rx: Receiver<Msg>) {
                 let data = from.and_then(|f| audio::picture(&f, size)).map(|b| b64(&b));
                 c.send(&json!({"t": "icon", "id": id, "size": size, "data": data}).to_string());
             }
+            Some(Msg::Shot(c, id)) => {
+                if let Some(w) = d.apps.iter().flat_map(|a| &a.wins).find(|w| w.shown && !w.private && w.id() == id) {
+                    let _ = shots.send(Ask { to: c, window: w.h, id });
+                }
+            }
             Some(Msg::Do(c, what)) => {
                 if let Err(why) = d.act(&what) {
                     c.send(&json!({"t": "note", "s": why}).to_string());
@@ -561,7 +577,8 @@ impl Desk {
             let Some(source) = source(h) else { continue };
             let id = id_of(&source);
             let t = title(h);
-            let win = Win { h: h.0 as isize, private: browser(&source) && is_private(&t), title: t };
+            // A browser window may be shown once its tab bar said that it is no private one.
+            let win = Win { h: h.0 as isize, private: browser(&source) && is_private(&t), shown: !browser(&source) && !unsure(&source), title: t };
             if let Some(a) = apps.iter_mut().chain(&mut more).find(|a| a.id == id) {
                 a.wins.push(win);
                 continue;
@@ -574,7 +591,7 @@ impl Desk {
 
         self.tiles.refresh();
         self.tabs.clear();
-        let mut browsers = vec![];
+        let (mut browsers, mut whole) = (vec![], true);
         if self.reader.is_none() {
             self.reader = Reader::new().ok();
         }
@@ -584,10 +601,15 @@ impl Desk {
             for a in apps.iter_mut().filter(|a| browser(&a.source)) {
                 for w in a.wins.iter_mut().filter(|w| !w.private) {
                     if unsafe { IsHungAppWindow(w.hwnd()) }.as_bool() {
+                        whole = false;
                         continue;
                     }
-                    let Some((list, private)) = r.list(w.hwnd()) else { continue };
+                    let Some((list, private)) = r.list(w.hwnd()) else {
+                        whole = false;
+                        continue;
+                    };
                     w.private = private;
+                    w.shown = !private;
                     let mut tabs = vec![];
                     // Only the tab in view shows its address; it is remembered for when another one is.
                     if !self.quick
@@ -609,15 +631,18 @@ impl Desk {
                 }
             }
         }
-        let open: std::collections::HashSet<&str> = self.tabs.iter().map(|t| t.id.as_str()).collect();
-        self.pages.retain(|id, _| open.contains(id.as_str()));
+        // A browser that could not be read just now has not closed its tabs.
+        if whole {
+            let open: std::collections::HashSet<&str> = self.tabs.iter().map(|t| t.id.as_str()).collect();
+            self.pages.retain(|id, _| open.contains(id.as_str()));
+        }
         let list: Vec<_> = apps
             .iter()
             .map(|a| {
                 let wins: Vec<_> = a
                     .wins
                     .iter()
-                    .map(|w| json!({"id": w.id(), "title": if w.private { "Private window" } else { w.title.as_str() }}))
+                    .map(|w| json!({"id": w.id(), "title": if w.private { "Private window" } else { w.title.as_str() }, "private": w.private, "shot": w.shown}))
                     .collect();
                 json!({"id": a.id, "name": a.name, "pin": a.pin.is_some(), "front": a.wins.iter().any(|w| w.h == front), "wins": wins})
             })
@@ -764,6 +789,7 @@ mod tests {
     fn private_windows_are_known() {
         assert!(is_private("Bank - [InPrivate] - Microsoft Edge") && is_private("Bank - Google Chrome (Incognito)"));
         assert!(!is_private("Bank - Google Chrome"));
+        assert!(unsure("C:\\Program Files\\Mozilla Firefox\\firefox.exe") && unsure("D:\\Tor Browser\\Browser\\x.exe") && !unsure("C:\\Windows\\explorer.exe"));
     }
     #[test]
     fn only_known_wishes() {
