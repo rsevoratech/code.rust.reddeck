@@ -13,9 +13,11 @@ public static class Hidden {
   [DllImport("user32")] static extern IntPtr SendMessageW(IntPtr h, int m, IntPtr w, IntPtr l);
   [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
   static IntPtr desk;
+  // One for each run, so that two tests side by side do not press each other's windows.
+  static readonly string name = "RedDeckTest" + System.Diagnostics.Process.GetCurrentProcess().Id;
   public static int Start(string cmd) {
-    if (desk == IntPtr.Zero) desk = CreateDesktopW("RedDeckTest", IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero);
-    var s = new SI(); s.cb = Marshal.SizeOf(s); s.desk = "RedDeckTest"; PI p;
+    if (desk == IntPtr.Zero) desk = CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero);
+    var s = new SI(); s.cb = Marshal.SizeOf(s); s.desk = name; PI p;
     if (!CreateProcessW(null, new StringBuilder(cmd), IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref s, out p)) throw new System.ComponentModel.Win32Exception();
     return p.pid;
   }

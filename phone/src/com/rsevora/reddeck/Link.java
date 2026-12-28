@@ -162,6 +162,45 @@ final class Link {
         ask("desk-do", "id", id, action);
     }
 
+    /** The movement that has not been sent yet. */
+    private int[] waiting;
+
+    /** Moves the PC's pointer. When the network is slow, movements that wait become one. */
+    void move(int x, int y) {
+        int[] by = {x, y};
+        synchronized (writer) {
+            if (waiting != null) {
+                waiting[0] += x;
+                waiting[1] += y;
+                return;
+            }
+            waiting = by;
+        }
+        write(() -> {
+            synchronized (writer) {
+                if (waiting == by) waiting = null;
+                return "{\"t\":\"hand\",\"a\":\"by\",\"x\":" + by[0] + ",\"y\":" + by[1] + "}";
+            }
+        });
+    }
+
+    void wheel(int n) {
+        act("{\"t\":\"hand\",\"a\":\"wheel\",\"y\":" + n + "}");
+    }
+
+    /** One of the remote's fixed actions. */
+    void hand(String action) {
+        act("{\"t\":\"hand\",\"a\":\"" + action + "\"}");
+    }
+
+    /** What moves after a click must not be joined to what moved before it, or the click lands elsewhere. */
+    private void act(String line) {
+        synchronized (writer) {
+            waiting = null;
+        }
+        write(line);
+    }
+
     private void ask(String what, String key, String value, String action) {
         try {
             write(new JSONObject().put("t", what).put(key, value).putOpt("a", action).toString());
@@ -179,9 +218,14 @@ final class Link {
     }
 
     private void write(String line) {
+        write(() -> line);
+    }
+
+    private void write(java.util.function.Supplier<String> what) {
         if (stopped) return;
         try {
             writer.execute(() -> {
+                String line = what.get();
                 SSLSocket s = socket;
                 if (s == null) return;
                 try {

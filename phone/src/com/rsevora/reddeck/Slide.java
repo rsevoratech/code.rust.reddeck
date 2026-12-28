@@ -31,6 +31,8 @@ final class Slide extends View {
     private final Moved moved;
     private final Drawable loud, quiet;
     private float part, grown, downX, downPart, before;
+    /** Where 100 % is on a line that goes on to 200 %; 0 when it ends there. */
+    private float mark;
     private int color = Ui.RED;
     private boolean held;
 
@@ -51,6 +53,12 @@ final class Slide extends View {
 
     float part() {
         return part;
+    }
+
+    void mark(float at) {
+        if (at == mark || held) return;
+        mark = at;
+        invalidate();
     }
 
     void set(float v, int color) {
@@ -83,7 +91,22 @@ final class Slide extends View {
             c.drawColor(Ui.GLASS);
             p.setColor(held ? Ui.INK : 0xd9fff6f2);
             c.drawRect(0, 0, w * part, h, p);
+            if (mark > 0) {
+                // Louder than the film itself is.
+                p.setColor(Ui.RED);
+                if (part > mark) c.drawRect(w * mark, 0, w * part, h, p);
+                p.setColor(0x80000000);
+                c.drawRect(w * mark - ui.dp(1), h * .3f, w * mark + ui.dp(1), h * .7f, p);
+            }
             c.restore();
+            if (mark > 0 && (held || part > mark + .002f)) {
+                p.setTypeface(ui.strong);
+                p.setTextSize(ui.dp(15));
+                String n = Math.round(part / mark * 100) + "%";
+                float x = w - ui.dp(16) - p.measureText(n);
+                p.setColor(w * part > x + p.measureText(n) / 2 ? Ui.ON_LIGHT : Ui.INK);
+                c.drawText(n, x, h / 2 + ui.dp(5), p);
+            }
             Drawable d = part < .005f ? quiet : loud;
             int s = ui.dp(22), x = ui.dp(16), y = (int) (h - s) / 2;
             d.setBounds(x, y, x + s, y + s);
@@ -142,7 +165,12 @@ final class Slide extends View {
     }
 
     private void move(MotionEvent e, boolean done) {
+        float was = part;
         part = Math.max(0, Math.min(1, downPart + (e.getX() - downX) / getWidth()));
+        if (mark > 0) {
+            if (Math.abs(part - mark) < .02f && Math.abs(e.getX() - downX) > ui.dp(4)) part = mark; // 100 % is easy to hit
+            if (part == mark && was != mark) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        }
         invalidate();
         moved.to(part, done);
     }

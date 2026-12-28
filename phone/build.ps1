@@ -12,7 +12,7 @@ New-Item -ItemType Directory "$out\classes", "$out\dex" | Out-Null
 
 Invoke-Step 'resources' "$bt\aapt2.exe" @('compile', '--dir', "$here\res", '-o', "$out\res.zip")
 Invoke-Step 'package' "$bt\aapt2.exe" @('link', '-o', "$out\base.apk", '-I', $android, '--manifest', "$here\AndroidManifest.xml",
-    '--min-sdk-version', '28', '--target-sdk-version', '35', '--version-code', '8', '--version-name', '0.3.1',
+    '--min-sdk-version', '28', '--target-sdk-version', '35', '--version-code', '9', '--version-name', '0.4',
     '--rename-manifest-package', $(if ($Preview) { 'com.rsevora.reddeck.preview' } else { 'com.rsevora.reddeck' }), '--proguard', "$out\keep.txt", '-A', "$here\assets", '--java', "$out\gen", "$out\res.zip")
 $src = Get-ChildItem "$here\src", "$out\gen" -Recurse -Filter *.java | ForEach-Object FullName
 if ($Preview) { $src = @($src | Where-Object { $_ -notlike '*\ScanView.java' }) + "$here\..\test\onphone\preview\ScanView.java" }

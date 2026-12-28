@@ -72,9 +72,42 @@ fn parse(all: &str, apps: &[Installed], pictures: &Path) -> Vec<Tile> {
     out
 }
 
-/// Which tile an open tab belongs to. Sites put their name at one end of the title, mostly the last; so a video about
+/// The site and path of an address as browsers show it, or nothing for what someone is just typing there.
+pub fn page(shown: &str) -> Option<String> {
+    let s = shown.trim();
+    let s = s.strip_prefix("https://").or(s.strip_prefix("http://")).unwrap_or(s);
+    let s = s.split(['?', '#']).next()?;
+    let (site, path) = s.split_once('/').unwrap_or((s, ""));
+    let site = site.split(':').next()?.to_ascii_lowercase();
+    let fine = site.contains('.') && !site.starts_with('.') && !site.ends_with('.') && site.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    fine.then(|| format!("{}/{path}", site.strip_prefix("www.").unwrap_or(&site)))
+}
+
+/// The tile with the page's site; of several the one whose address the page goes on from.
+fn of_site<'a>(page: &str, tiles: &'a [Tile]) -> Option<&'a Tile> {
+    let site = page.split('/').next()?;
+    let mut best: Option<(usize, &Tile)> = None;
+    for t in tiles {
+        let Some(p) = t.url.as_deref().and_then(self::page) else { continue };
+        let of = p.split('/').next().unwrap_or("");
+        if site == of || site.strip_suffix(of).is_some_and(|r| r.ends_with('.')) {
+            let much = if page.starts_with(&p) { p.len() } else { 0 };
+            if best.is_none_or(|b| much > b.0) {
+                best = Some((much, t));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// Which tile an open tab belongs to: by its address where that is known, else by its title.
+pub fn owner<'a>(page: Option<&str>, title: &str, tiles: &'a [Tile]) -> Option<&'a Tile> {
+    page.map_or_else(|| by_title(title, tiles), |p| of_site(p, tiles))
+}
+
+/// Sites put their name at one end of the title, mostly the last; so a video about
 /// another site still belongs to the site that shows it, and a search for a site is not the site.
-pub fn owner<'a>(title: &str, tiles: &'a [Tile]) -> Option<&'a Tile> {
+fn by_title<'a>(title: &str, tiles: &'a [Tile]) -> Option<&'a Tile> {
     let title = [" | ", " \u{2013} ", " \u{2014} ", " : ", ": "].iter().fold(title.to_string(), |t, s| t.replace(s, " - "));
     let mut parts: Vec<&str> = title.split(" - ").map(str::trim).collect();
     // "(2) WhatsApp": two new messages
@@ -162,7 +195,7 @@ mod tests {
     use super::*;
     const FILE: &str = "\u{feff}# mine\r\nYouTube | https://www.youtube.com/\r\n\r\nHotstar|https://www.hotstar.com/in/home|JioHotstar, Hotstar\r\nPrime Video | https://www.primevideo.com/\r\nAmazon | https://www.amazon.in/ | Amazon.in\r\n";
     fn who(title: &str) -> Option<String> {
-        owner(title, &parse(FILE, &[], Path::new("none"))).map(|t| t.name.clone())
+        owner(None, title, &parse(FILE, &[], Path::new("none"))).map(|t| t.name.clone())
     }
     #[test]
     fn the_file_is_read() {
@@ -180,6 +213,26 @@ mod tests {
             assert_eq!(address(no), None, "{no}");
         }
         assert!(address("https://a.b/c?d=e&f=%20#g").is_some());
+    }
+    #[test]
+    fn an_address_says_more_than_a_title() {
+        let file = format!("{FILE}Music | https://music.youtube.com/\nTrailers | https://www.youtube.com/trailers\n");
+        let tiles = parse(&file, &[], Path::new("none"));
+        let who = |shown: &str| owner(page(shown).as_deref(), "Your Orders", &tiles).map(|t| t.name.as_str());
+        assert_eq!(who("https://www.amazon.in/gp/css/order-history?ref_=nav"), Some("Amazon"));
+        assert_eq!(who("amazon.in"), Some("Amazon"));
+        assert_eq!(who("youtube.com/watch?v=x"), Some("YouTube"));
+        assert_eq!(who("https://www.youtube.com/trailers/new"), Some("Trailers"));
+        assert_eq!(who("music.youtube.com"), Some("Music"));
+        assert_eq!(who("https://m.primevideo.com/x"), Some("Prime Video"));
+        for no in ["https://notamazon.in/", "https://amazon.in.evil.example/", "google.com/search?q=amazon.in", "amaz", ""] {
+            assert_eq!(who(no), None, "{no}");
+        }
+        // A title that names another site does not matter once the address is known.
+        assert_eq!(owner(Some("example.com/"), "A lamp - Amazon.in", &tiles), None);
+        for no in ["buy amazon.in lamp", "file:///C:/a.html", "C:/a.b/c", "edge://settings", "localhost", "a..", ".a"] {
+            assert_eq!(page(no), None, "{no}");
+        }
     }
     #[test]
     fn open_pages_are_recognised() {

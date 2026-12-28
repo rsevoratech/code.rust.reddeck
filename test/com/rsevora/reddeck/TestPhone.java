@@ -101,6 +101,10 @@ public final class TestPhone {
         p.link.send(real, "seek", 90000);
         t = p.until(id, 4000, x -> Math.abs(x.getLong("pos") - 90000) < 1500);
         check(id + ": jump while paused (" + t + " ms)", t >= 0);
+        int most = p.player(id).getInt("most");
+        p.link.send(real, "vol", 200);
+        t = p.until(id, 3000, x -> x.optInt("vol", -9) == most);
+        check(id + ": as loud as it can be, " + most + " % (" + t + " ms)", t >= 0 && most == (id.equals("vlc") ? 200 : 100));
         p.link.send(real, "vol", 100);
         p.until(id, 3000, x -> x.optInt("vol", -9) == 100);
         p.link.send(real, "toggle", null);

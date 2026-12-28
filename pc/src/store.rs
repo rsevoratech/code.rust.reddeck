@@ -17,6 +17,8 @@ pub struct Store {
     pub phones: Vec<Phone>,
     /// The film folder, when another than the usual one was chosen.
     pub films: Option<String>,
+    /// Whether paired phones may move the pointer.
+    pub remote: bool,
 }
 
 pub const MAX_PHONES: usize = 4;
@@ -34,7 +36,7 @@ impl Store {
         let cert = rcgen::CertificateParams::new(vec!["red-deck".to_string()])
             .and_then(|p| p.self_signed(&key))
             .map_err(|e| e.to_string())?;
-        let s = Store { file, cert: cert.der().to_vec(), key: key.serialize_der(), phones: vec![], films: None };
+        let s = Store { file, cert: cert.der().to_vec(), key: key.serialize_der(), phones: vec![], films: None, remote: false };
         s.save()?;
         Ok(s)
     }
@@ -49,13 +51,13 @@ impl Store {
                 hash: unb64(p["hash"].as_str()?)?.try_into().ok()?,
             });
         }
-        Some(Store { file: file.into(), cert: unb64(v["cert"].as_str()?)?, key: unb64(v["key"].as_str()?)?, phones, films: v["films"].as_str().map(String::from) })
+        Some(Store { file: file.into(), cert: unb64(v["cert"].as_str()?)?, key: unb64(v["key"].as_str()?)?, phones, films: v["films"].as_str().map(String::from), remote: v["remote"] == true })
     }
 
     fn save(&self) -> Result<(), String> {
         let phones: Vec<Value> =
             self.phones.iter().map(|p| json!({"id": p.id, "name": p.name, "hash": b64(&p.hash)})).collect();
-        let v = json!({"cert": b64(&self.cert), "key": b64(&self.key), "phones": phones, "films": self.films});
+        let v = json!({"cert": b64(&self.cert), "key": b64(&self.key), "phones": phones, "films": self.films, "remote": self.remote});
         let data = protect(v.to_string().as_bytes(), true).ok_or("Windows could not protect the data")?;
         let tmp = self.file.with_extension("new");
         std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, &self.file)).map_err(|e| e.to_string())
@@ -89,8 +91,14 @@ impl Store {
         self.save()
     }
 
+    pub fn set_remote(&mut self, on: bool) -> Result<(), String> {
+        self.remote = on;
+        self.save()
+    }
+
     pub fn forget_all(&mut self) -> Result<(), String> {
         self.phones.clear();
+        self.remote = false; // the next phone has to be allowed anew
         self.save()
     }
 }
@@ -152,8 +160,12 @@ mod tests {
         assert_eq!(s.check(&id, &key).unwrap().name, "vivo1818");
         assert!(s.check(&id, "wrong").is_none());
         assert!(s.check("wrong", &key).is_none());
+        assert!(!s.remote);
+        s.set_remote(true).unwrap();
+        assert!(Store::open(&d).unwrap().remote);
         s.forget_all().unwrap();
-        assert!(Store::open(&d).unwrap().check(&id, &key).is_none());
+        let s = Store::open(&d).unwrap();
+        assert!(s.check(&id, &key).is_none() && !s.remote);
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]

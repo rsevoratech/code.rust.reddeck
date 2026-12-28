@@ -2,7 +2,7 @@
 use crate::net::{self, App};
 use crate::store::{PAIR_TIME, Pairing};
 use crate::util::wide;
-use crate::{films, setup, system, tiles};
+use crate::{desk, films, setup, system, tiles};
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
@@ -39,7 +39,8 @@ const BOOT: usize = 104;
 const FORGET: usize = 105;
 pub const QUIT: usize = 106;
 const TILES: usize = 107;
-const BUTTONS: [usize; 7] = [PAIR, WIFI, FILMS, TILES, BOOT, FORGET, QUIT];
+const REMOTE: usize = 108;
+const BUTTONS: [usize; 8] = [PAIR, WIFI, FILMS, TILES, REMOTE, BOOT, FORGET, QUIT];
 
 const W: i32 = 400;
 const H: i32 = 664;
@@ -179,6 +180,8 @@ fn label(u: &Ui, id: usize) -> &'static str {
         WIFI => "Allow on Wi-Fi",
         FILMS => "Film folder",
         TILES => "Shortcuts",
+        REMOTE if u.app.hand.on.load(SeqCst) => "Magic remote: on",
+        REMOTE => "Magic remote: off",
         BOOT if !u.installed => "Install on this PC",
         BOOT if u.boot_on => "Starts with Windows",
         BOOT => "Start with Windows",
@@ -345,6 +348,13 @@ fn draw_button(d: &DRAWITEMSTRUCT) {
     });
 }
 
+/// Whether the remote is allowed is part of what a phone knows about this PC.
+fn tell_phones(u: &Ui) {
+    for c in u.app.clients.lock().unwrap().iter() {
+        let _ = u.app.desk.send(desk::Msg::Look(c.clone(), String::new()));
+    }
+}
+
 fn click(h: HWND, id: usize) {
     match id {
         PAIR => {
@@ -387,6 +397,19 @@ fn click(h: HWND, id: usize) {
                 u.note = open.err().map(|e| format!("The shortcuts could not be opened: {e}")).unwrap_or_default();
             });
         }
+        REMOTE => {
+            with(|u| {
+                let on = !u.app.hand.on.load(SeqCst);
+                let done = u.app.store.lock().unwrap().set_remote(on);
+                u.app.hand.allow(on);
+                u.note = match done {
+                    Err(e) => format!("That could not be saved: {e}"),
+                    Ok(()) if on => "Your paired phones can now move the pointer and click anything on this PC. Press again to stop that.".into(),
+                    Ok(()) => String::new(),
+                };
+                tell_phones(u);
+            });
+        }
         BOOT => {
             with(|u| {
                 let me = std::env::current_exe();
@@ -406,6 +429,7 @@ fn click(h: HWND, id: usize) {
                 if let Err(e) = u.app.store.lock().unwrap().forget_all() {
                     u.note = format!("The phones could not be removed: {e}");
                 }
+                u.app.hand.allow(false);
                 for c in u.app.clients.lock().unwrap().iter() {
                     c.close();
                 }

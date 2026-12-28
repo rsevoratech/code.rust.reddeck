@@ -1,6 +1,6 @@
 //! The encrypted link. Every connection is TLS with this PC's own certificate, which the phone
 //! recognises by the fingerprint it read from the QR picture. Nothing is answered before sign-in.
-use crate::{desk, films};
+use crate::{desk, films, hand};
 use crate::hub::Ev;
 use crate::store::{Pairing, Store, try_code};
 use rustls::ServerConnection;
@@ -25,6 +25,7 @@ pub struct App {
     pub hub: Sender<Ev>,
     pub films: Sender<films::Msg>,
     pub desk: Sender<desk::Msg>,
+    pub hand: Arc<hand::Hand>,
     /// Where the settings are.
     pub dir: std::path::PathBuf,
     /// Whether VLC plays something now; background work waits meanwhile.
@@ -233,6 +234,11 @@ fn serve(app: Arc<App>, sock: TcpStream, config: Arc<rustls::ServerConfig>) -> i
                     let _ = app.desk.send(desk::Msg::Do(me.clone(), d));
                 }
             }
+            Some("hand") => match hand::Do::parse(&v) {
+                Some(d) if app.hand.on.load(SeqCst) => app.hand.act(d),
+                Some(hand::Do::By(..) | hand::Do::Wheel(_)) => {}
+                _ => me.send("{\"t\":\"note\",\"s\":\"Magic remote is off on the PC\"}"),
+            },
             Some("do") => {
                 if let Some(a) = crate::hub::Act::parse(&v) {
                     let _ = app.hub.send(Ev::Do(a));
@@ -242,6 +248,7 @@ fn serve(app: Arc<App>, sock: TcpStream, config: Arc<rustls::ServerConfig>) -> i
         }
     }
     me.close();
+    app.hand.let_go();
     app.clients.lock().unwrap().retain(|c| !Arc::ptr_eq(c, &me));
     let _ = app.hub.send(Ev::Left);
     (app.changed)();

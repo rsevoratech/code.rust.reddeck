@@ -61,6 +61,7 @@ public final class MainActivity extends Activity {
     private FilmsScreen films;
     private DeskScreen desk;
     private TilesScreen tiles;
+    private RemoteScreen remote;
     private LinearLayout nav, small;
     private ImageView smallPlay;
     private final ImageView[] tabs = new ImageView[SCREENS];
@@ -69,11 +70,25 @@ public final class MainActivity extends Activity {
     private View waiting;
     private String note;
     private ScanView scan;
-    private static final int PLAYING = 0, DESK = 1, FILMS = 2, TILES = 3, SCREENS = 4;
-    private int screen = PLAYING;
+    private static final int TILES = 0, PLAYING = 1, DESK = 2, FILMS = 3, SCREENS = 4;
+    /** Reached from the shortcuts, so it has no button of its own along the edge. */
+    static final int REMOTE = 4;
+    private int screen = TILES;
 
     private List<JSONObject> players = new ArrayList<>();
-    private final Map<String, Bitmap> covers = new HashMap<>(), icons = new HashMap<>(), pictures = new HashMap<>();
+    private final Map<String, Bitmap> covers = new HashMap<>(), icons = new HashMap<>();
+    /** Film pictures, as many as fit in a quarter of the app's memory; the others are read again from the phone. */
+    private final android.util.LruCache<String, Bitmap> pictures = new android.util.LruCache<>((int) (Runtime.getRuntime().maxMemory() / 4096)) {
+        @Override
+        protected int sizeOf(String id, Bitmap b) {
+            return b.getByteCount() / 1024;
+        }
+
+        @Override
+        protected void entryRemoved(boolean full, String id, Bitmap b, Bitmap next) {
+            if (next == null) asked.remove(id);
+        }
+    };
     /** Pictures asked for already, from this phone's memory card or from the PC. */
     private final Set<String> asked = new HashSet<>();
     private final Map<String, String> tried = new LinkedHashMap<>();
@@ -105,7 +120,7 @@ public final class MainActivity extends Activity {
         @Override
         public void run() {
             if (screen == PLAYING && playing != null) playing.tick(current());
-            if ((screen == DESK || screen == TILES) && link != null && ++looked % 5 == 0) link.desk(desk.tag());
+            if ((screen == DESK || screen == TILES) && link != null && ++looked % (screen == DESK ? 5 : 10) == 0) link.desk(desk.tag());
             main.postDelayed(this, 500);
         }
     };
@@ -143,6 +158,7 @@ public final class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         touching = false;
+        if (remote != null) remote.shown(false);
         unregisterReceiver(power);
         disconnect();
         main.removeCallbacks(tick);
@@ -191,7 +207,7 @@ public final class MainActivity extends Activity {
                 String t = m.optString("t");
                 byte[] data = m.isNull("data") ? null : bytes(m.optString("data"));
                 if (data != null && t.equals("icon")) b = icon(data, m.optInt("size"));
-                else if (data != null) b = t.equals("pic") ? trim(picture(data)) : picture(data);
+                else if (data != null) b = t.equals("pic") ? trim(picture(data, true)) : picture(data, false);
                 if (b != null && t.equals("pic")) keep(m.optString("id"), data);
                 Bitmap picture = b;
                 ui(() -> take(m, picture));
@@ -273,11 +289,12 @@ public final class MainActivity extends Activity {
                 toast(m.optString("s"), R.drawable.ic_warn);
                 return;
             case "pic":
-                pictures.put(id, b);
+                if (b != null) pictures.put(id, b);
                 if (films != null) films.refresh();
                 break;
             case "films":
                 lastFilms = m;
+                tidy(m.optJSONArray("list"));
                 if (touching) waits = true;
                 else if (films != null) films.set(m);
                 return;
@@ -295,12 +312,13 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private static Bitmap picture(byte[] b) {
+    private static Bitmap picture(byte[] b, boolean film) {
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(b, 0, b.length, o);
         o.inJustDecodeBounds = false;
         o.inSampleSize = 1;
+        o.inPreferredConfig = film ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888; // films are many
         while (Math.max(o.outWidth, o.outHeight) / o.inSampleSize > 1400) o.inSampleSize *= 2;
         return BitmapFactory.decodeByteArray(b, 0, b.length, o);
     }
@@ -341,6 +359,17 @@ public final class MainActivity extends Activity {
         return new File(getCacheDir(), "film-" + id.replaceAll("[^A-Za-z0-9_-]", "") + ".jpg");
     }
 
+    /** Forgets the pictures of films that are gone. */
+    private void tidy(JSONArray list) {
+        if (list == null || list.length() == 0) return;
+        Set<String> stay = new HashSet<>();
+        for (int i = 0; i < list.length(); i++) stay.add(file(list.optJSONObject(i).optString("id")).getName());
+        disk.execute(() -> {
+            File[] all = getCacheDir().listFiles((d, n) -> n.startsWith("film-") && !stay.contains(n));
+            if (all != null) for (File f : all) f.delete();
+        });
+    }
+
     private void keep(String id, byte[] data) {
         try {
             Files.write(file(id).toPath(), data);
@@ -371,6 +400,10 @@ public final class MainActivity extends Activity {
         if (desk == null || lastDesk == null) return;
         desk.set(lastDesk);
         tiles.set(lastDesk);
+        if (screen == REMOTE && !lastDesk.optBoolean("remote")) {
+            go(TILES);
+            toast("Magic remote was switched off on the PC", R.drawable.ic_warn);
+        }
     }
 
     // ---- what the screens ask ----
@@ -404,6 +437,18 @@ public final class MainActivity extends Activity {
         if (link != null) link.desk(action, id);
     }
 
+    void move(int x, int y) {
+        if (link != null) link.move(x, y);
+    }
+
+    void wheel(int n) {
+        if (link != null) link.wheel(n);
+    }
+
+    void hand(String action) {
+        if (link != null) link.hand(action);
+    }
+
     /** The cover of what plays; for a film from the library its picture. */
     Bitmap art(JSONObject p) {
         if (p == null) return null;
@@ -418,7 +463,7 @@ public final class MainActivity extends Activity {
             disk.execute(() -> {
                 Bitmap k = null;
                 try {
-                    if (file(id).exists()) k = trim(picture(Files.readAllBytes(file(id).toPath())));
+                    if (file(id).exists()) k = trim(picture(Files.readAllBytes(file(id).toPath()), true));
                 } catch (IOException e) {
                     // Asked from the PC instead.
                 }
@@ -551,7 +596,7 @@ public final class MainActivity extends Activity {
         JSONObject p = current();
         boolean up = key == KeyEvent.KEYCODE_VOLUME_UP, down = key == KeyEvent.KEYCODE_VOLUME_DOWN;
         if (!connected || p == null || p.isNull("vol") || !(up || down)) return super.onKeyDown(key, e);
-        volume(Math.max(0, Math.min(100, p.optInt("vol") + (up ? 5 : -5))));
+        volume(Math.max(0, Math.min(p.optInt("most", 100), p.optInt("vol") + (up ? 5 : -5))));
         refresh();
         return true;
     }
@@ -566,8 +611,10 @@ public final class MainActivity extends Activity {
         films = new FilmsScreen(this, ui, wide);
         desk = new DeskScreen(this, ui, wide);
         tiles = new TilesScreen(this, ui, wide);
+        if (remote != null) remote.shown(false);
+        remote = new RemoteScreen(this, ui, wide);
         FrameLayout stage = new FrameLayout(this);
-        for (int i = 0; i < SCREENS; i++) stage.addView(view(i), Ui.fill());
+        for (int i = 0; i <= REMOTE; i++) stage.addView(view(i), Ui.fill());
 
         small = ui.row();
         small.setPadding(ui.dp(12), 0, ui.dp(12), 0);
@@ -585,8 +632,8 @@ public final class MainActivity extends Activity {
         // Upright the screens are chosen along the lower edge, sideways along the left one.
         nav = wide ? ui.column() : ui.row();
         nav.setGravity(Gravity.CENTER);
-        int[] signs = {R.drawable.ic_wave, R.drawable.ic_apps, R.drawable.ic_film, R.drawable.ic_bolt};
-        String[] names = {"Playing", "Apps and tabs", "Films", "Shortcuts"};
+        int[] signs = {R.drawable.ic_bolt, R.drawable.ic_wave, R.drawable.ic_apps, R.drawable.ic_film};
+        String[] names = {"Shortcuts", "Playing", "Apps and tabs", "Films"};
         for (int i = 0; i < SCREENS; i++) {
             int to = i;
             tabs[i] = ui.button(signs[i], names[i], 48, 26, 0, Ui.INK, v -> go(to));
@@ -635,15 +682,18 @@ public final class MainActivity extends Activity {
         if (has) bars(); // a sheet or a message of the system may have brought them back
     }
 
-    private void go(int to) {
+    void go(int to) {
         touching = false;
         int from = screen;
         screen = to;
+        // A phone that is waved about must not turn its screen.
+        if (to == REMOTE || from == REMOTE) setRequestedOrientation(to == REMOTE ? ActivityInfo.SCREEN_ORIENTATION_LOCKED : ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
         refresh();
         for (int i = 0; i < SCREENS; i++) {
-            Ui.color(tabs[i], i == to ? Ui.INK : 0);
-            tabs[i].setImageTintList(ColorStateList.valueOf(i == to ? Ui.ON_LIGHT : Ui.SOFT));
-            tabs[i].setSelected(i == to);
+            boolean on = i == (to == REMOTE ? TILES : to);
+            Ui.color(tabs[i], on ? Ui.INK : 0);
+            tabs[i].setImageTintList(ColorStateList.valueOf(on ? Ui.ON_LIGHT : Ui.SOFT));
+            tabs[i].setSelected(on);
         }
         if (from == to) return;
         if (connected && link != null) {
@@ -658,7 +708,7 @@ public final class MainActivity extends Activity {
     }
 
     private View view(int which) {
-        return which == TILES ? tiles.view : which == FILMS ? films.view : which == DESK ? desk.view : playing.view;
+        return which == REMOTE ? remote.view : which == TILES ? tiles.view : which == FILMS ? films.view : which == DESK ? desk.view : playing.view;
     }
 
     /** Shows everything as the PC said it last. */
@@ -672,7 +722,9 @@ public final class MainActivity extends Activity {
         JSONObject p = current();
         Ui.show(waiting, !connected);
         Ui.show(nav, connected);
-        for (int i = 0; i < SCREENS; i++) Ui.show(view(i), connected && screen == i);
+        for (int i = 0; i <= REMOTE; i++) Ui.show(view(i), connected && screen == i);
+        remote.shown(connected && screen == REMOTE);
+        remote.playing(p == null ? null : (Boolean) p.optBoolean("on"));
         backdrop.set(connected ? art(p) : null);
         if (!connected) {
             Ui.show(small, false);
@@ -737,6 +789,8 @@ public final class MainActivity extends Activity {
         playing = null;
         desk = null;
         tiles = null;
+        if (remote != null) remote.shown(false);
+        remote = null;
         films = null;
         players = new ArrayList<>();
         backdrop.set(null);
@@ -890,7 +944,7 @@ public final class MainActivity extends Activity {
         if (scan != null) showStart(null);
         else if (playing == null || !connected) super.onBackPressed();
         else if (now - ui.draggedAt < 700) return; // a drag from the edge of the screen, which some phones take for Back
-        else if (screen != PLAYING) go(PLAYING);
+        else if (screen != TILES) go(TILES);
         else if (now - backAt < 2500) super.onBackPressed();
         else {
             backAt = now;

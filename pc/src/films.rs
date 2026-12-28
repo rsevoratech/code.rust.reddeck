@@ -64,7 +64,8 @@ pub fn scan(root: &Path) -> Vec<Film> {
                 continue;
             }
             let (title, year, tag) = name(&path.file_stem().unwrap_or_default().to_string_lossy());
-            let hash = sha256(path.to_string_lossy().to_lowercase().as_bytes());
+            // The number at the end changes when the pictures are made in another way, so that all are made anew.
+            let hash = sha256(format!("{}|2", path.to_string_lossy().to_lowercase()).as_bytes());
             let modified = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
             let id = b64(&hash[..9]).replace('+', "-").replace('/', "_"); // also a file name
             out.push(Film { id, path, title, year, tag, modified });
@@ -189,7 +190,7 @@ pub fn run(app: Arc<App>, dir: PathBuf, rx: Receiver<Msg>) {
         let m = if later.is_empty() {
             rx.recv().ok()
         } else {
-            let wait = if s.may_work() { Duration::ZERO } else { Duration::from_secs(3) };
+            let wait = if later.iter().any(|l| s.may_work(&l.1)) { Duration::ZERO } else { Duration::from_secs(3) };
             match rx.recv_timeout(wait) {
                 Err(RecvTimeoutError::Disconnected) => return,
                 m => m.ok(),
@@ -212,10 +213,9 @@ pub fn run(app: Arc<App>, dir: PathBuf, rx: Receiver<Msg>) {
             None => {
                 let here = s.app.clients.lock().unwrap().clone();
                 later.retain(|l| here.iter().any(|c| Arc::ptr_eq(c, &l.0)));
-                if later.is_empty() || !s.may_work() {
-                    continue;
-                }
-                let (c, id) = later.remove(0);
+                // One that needs less goes first when there is no room for the next.
+                let Some(i) = later.iter().position(|l| s.may_work(&l.1)) else { continue };
+                let (c, id) = later.remove(i);
                 if s.make_picture(&id) {
                     s.send_picture(&c, &id);
                 } else {
@@ -226,14 +226,16 @@ pub fn run(app: Arc<App>, dir: PathBuf, rx: Receiver<Msg>) {
     }
 }
 
-/// What making a picture of a 4K film needs, roughly.
-const ROOM: u64 = 500 * 1024 * 1024;
+/// The memory it takes to make a picture: up to 300 MB for a 4K film, below 100 for a smaller one.
+fn room(f: Option<&Film>) -> u64 {
+    (if f.is_some_and(|f| f.tag == "4K") { 330 } else { 160 }) * 1024 * 1024
+}
 
 impl Shelf {
     /// Pictures have to wait while a film plays or memory is short.
-    fn may_work(&self) -> bool {
+    fn may_work(&self, id: &str) -> bool {
         let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-        let room = unsafe { GlobalMemoryStatusEx(&mut m) }.is_err() || m.ullAvailPhys > ROOM;
+        let room = unsafe { GlobalMemoryStatusEx(&mut m) }.is_err() || m.ullAvailPhys > room(self.film(id).as_ref());
         room && !self.app.playing.load(SeqCst)
     }
 
@@ -250,6 +252,7 @@ impl Shelf {
         let root = self.app.store.lock().unwrap().films.clone().map(PathBuf::from).or_else(default_folder);
         let films = root.as_deref().map(scan).unwrap_or_default();
         *self.app.shelf.lock().unwrap() = films.clone();
+        self.tidy(&films);
         self.send_list(c, &films, root.as_deref());
         // Reading a length can take half a second, so the list does not wait for it.
         let new: Vec<_> = films.iter().filter(|f| !self.lengths.contains_key(&f.id)).cloned().collect();
@@ -258,6 +261,17 @@ impl Shelf {
         }
         if !new.is_empty() {
             self.send_list(c, &films, root.as_deref());
+        }
+    }
+
+    /// Deletes the pictures of films that are gone.
+    fn tidy(&self, films: &[Film]) {
+        for e in std::fs::read_dir(&self.dir).into_iter().flatten().flatten().filter(|_| !films.is_empty()) {
+            let p = e.path();
+            let known = p.file_stem().is_some_and(|s| films.iter().any(|f| s == f.id.as_str()));
+            if !known && p.extension().is_some_and(|x| x == "jpg") {
+                let _ = std::fs::remove_file(p);
+            }
         }
     }
 
@@ -299,7 +313,7 @@ impl Shelf {
         let child = Command::new(vlc)
             .args(["-I", "dummy", "--dummy-quiet", "--ignore-config", "--no-one-instance", "--no-audio", "--aout", "adummy", "--no-spu", "--no-osd"])
             .args(["--avcodec-hw=none", "--avcodec-threads=1", "--avcodec-skiploopfilter=4", "--vout=dummy", "--video-filter=scene"])
-            .args(["--scene-format=jpg", "--scene-width=640", "--scene-ratio=1000", "--scene-prefix=p", "--run-time=1", "--play-and-exit"])
+            .args(["--scene-format=jpg", "--scene-width=1280", "--scene-ratio=1000", "--scene-prefix=p", "--run-time=1", "--play-and-exit"])
             .arg(format!("--scene-path={}", tmp.display()))
             .arg(format!("--start-time={from}"))
             .arg(&f.path)

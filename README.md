@@ -2,10 +2,11 @@
 
 An old Android phone as a control deck for a Windows PC. Four screens:
 
-- **Playing** - VLC, Spotify, Edge, Chrome and every other player Windows knows.
-- **Apps and tabs** - open windows, apps pinned to the taskbar, and the tabs of Edge and Chrome, to show, refresh or close.
-- **Films** - a folder of films (first D:\Movies, else Videos), with the places where VLC left them.
 - **Shortcuts** - tiles for web pages and apps. A tap goes to the open tab or window, or opens it where there is none.
+  On top the **magic remote**: hold the pad and point the phone, or slide, to move the PC's pointer.
+- **Playing** - VLC (up to 200 % loud), Spotify, Edge, Chrome and every other player Windows knows.
+- **Apps and tabs** - open windows, apps pinned to the taskbar, and the tabs of Edge and Chrome, to show, refresh or close.
+- **Films** - a folder of films (first D:\Movies, else Videos), with the places where VLC left them, sorted into shelves.
 
 - `pc/` – the PC program, Rust. Build: `cargo build --release` in `pc`.
 - `phone/` – the phone app, plain Java, Android 9 or newer. Build: `phone/build.ps1`.
@@ -31,7 +32,8 @@ with its settings, its firewall rule and its change to VLC.
 
 An installed app with exactly that name is opened instead of the page. A picture for a tile goes into the folder
 `shortcuts` beside the file, named like the tile, such as `YouTube.ico`. Changes show on the phone within seconds.
-An open page is recognised by its tab's title, so a page that does not name its site is opened in a new tab.
+An open page is recognised by its address once its tab was in view, and until then by its title. The address is read
+from the browser's address bar, kept only in memory, and never leaves the PC.
 
 ## Security rules
 
@@ -42,6 +44,8 @@ An open page is recognised by its tab's title, so a page that does not name its 
 - `hub.rs` (players), `desk.rs` (apps, windows, tabs, shortcuts) and `films.rs` hold every action a phone may do.
   Apps, windows, tabs, shortcuts and films are named only by an id from the last list the PC sent. Commands, file
   names, web addresses and free text are not among them.
+- The magic remote (`hand.rs`) can click anything, so it is off until it is switched on in the PC program's window, and
+  off again after "Forget phones". It has no keys and no text, and Windows keeps it out of its administrator questions.
 - Only the user of the PC writes shortcuts (`tiles.rs`). Only https:// addresses are opened, and the phone never gets them.
 - Private browser windows (InPrivate, Incognito) send neither their tabs nor their title.
 - Without the firewall rule the program listens only on this PC itself (enough for a USB cable).
@@ -57,7 +61,7 @@ An open page is recognised by its tab's title, so a page that does not name its 
   shows that screen, and never the web page itself.
 - The icon is drawn in `pc/build.rs` (for the program file) and `phone/res/drawable/icon_front.xml`, in the same units.
 - Film pictures are made once by a hidden VLC at the lowest priority and kept in `%LOCALAPPDATA%\Red Deck\pictures`.
-  This waits while VLC plays or memory is short.
+  This waits while VLC plays or while less than 330 MB (4K) or 160 MB of memory are free.
 
 ## Parts by others
 

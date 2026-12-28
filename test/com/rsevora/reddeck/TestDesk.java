@@ -37,7 +37,16 @@ public final class TestDesk {
         return null;
     }
 
-    public static void main(String[] a) throws Exception {
+    public static void main(String[] a) {
+        try {
+            all(a);
+        } catch (Throwable e) {
+            e.printStackTrace(System.out);
+            System.exit(99); // the link would keep the program going
+        }
+    }
+
+    private static void all(String[] a) throws Exception {
         TestPhone.Phone p = new TestPhone.Phone(Link.Pc.fromQr(new String(Files.readAllBytes(Paths.get(a[0])), "UTF-8")));
         TestPhone.check("pairing", "in".equals(p.word(8000)));
         long t = until(p, 8000, m -> find(m.getJSONArray("apps"), "name", "Test pad") != null);
@@ -77,7 +86,7 @@ public final class TestDesk {
             // Shortcuts: the page that is open is gone to, the others are opened, and only from the PC's own list.
             JSONArray tiles = now.getJSONArray("tiles");
             JSONObject first = find(tiles, "name", "First"), second = find(tiles, "name", "Second"), other = find(tiles, "name", "Elsewhere"), bad = find(tiles, "name", "No page");
-            TestPhone.check("the shortcuts are listed, open ones marked", tiles.length() == 4 && first.getBoolean("open") && second.getBoolean("open") && !other.getBoolean("open") && !bad.getBoolean("open"));
+            TestPhone.check("the shortcuts are listed, open ones marked", tiles.length() == 5 && first.getBoolean("open") && second.getBoolean("open") && !other.getBoolean("open") && !bad.getBoolean("open"));
             TestPhone.check("their addresses stay on the PC", !now.toString().contains("example.com") && !now.toString().contains("calc.exe"));
             TestPhone.check("a tab knows its shortcut", first.getString("id").equals(tab(now, one).optString("tile")));
             p.link.desk("tile", first.getString("id"));
@@ -125,6 +134,20 @@ public final class TestDesk {
             p.link.desk("reload", tab(now, two).getString("id"));
             t = until(p, 6000, m -> tab(m, two2) != null);
             TestPhone.check("one behind it is refreshed and stays behind (" + t + " ms)", t >= 0 && tab(now, one2).getBoolean("on") && !tab(now, two2).getBoolean("on"));
+            // A page whose title does not name its site, like the order list of a shop.
+            JSONObject shop = tab(now, "shop.test - Network error");
+            TestPhone.check("before it was seen its title has to do", shop != null && shop.isNull("tile"));
+            p.link.desk("tab", shop.getString("id"));
+            Predicate<JSONObject> known = m -> find(m.getJSONArray("tiles"), "name", "Shop").getBoolean("open") && !tab(m, "shop.test - Network error").isNull("tile");
+            t = until(p, 6000, known);
+            TestPhone.check("its address tells the shortcut (" + t + " ms)", t >= 0);
+            TestPhone.check("and stays on the PC", !now.toString().contains("orders"));
+            p.link.desk("tab", tab(now, one2).getString("id"));
+            t = until(p, 5000, m -> tab(m, one2).getBoolean("on"));
+            TestPhone.check("it is still known behind another tab", t >= 0 && known.test(now));
+            p.link.desk("tile", find(now.getJSONArray("tiles"), "name", "Shop").getString("id"));
+            t = until(p, 5000, m -> tab(m, "shop.test - Network error").getBoolean("on"));
+            TestPhone.check("its shortcut goes there (" + t + " ms)", t >= 0);
             while (p.wait("note", 100) != null) { }
             p.link.desk("reload", "1.2.3");
             TestPhone.check("only a tab from the list is refreshed", p.wait("note", 4000) != null);
@@ -132,6 +155,38 @@ public final class TestDesk {
             t = until(p, 5000, m -> tab(m, one2) == null && tab(m, two2) != null);
             TestPhone.check("the cross closes a tab (" + t + " ms)", t >= 0);
         }
+        // The remote
+        TestAim.run();
+        TestShelves.run();
+        TestPhone.check("the phone is told that the remote is allowed", now.getBoolean("remote"));
+        // The sender is held up, as on a slow network: the worst case for the order.
+        java.lang.reflect.Field f = Link.class.getDeclaredField("writer");
+        f.setAccessible(true);
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        ((java.util.concurrent.ExecutorService) f.get(p.link)).submit(() -> { go.await(); return null; });
+        long from = System.nanoTime();
+        for (int k = 0; k < 500; k++) p.link.move(2, -1);
+        for (String s : new String[] {"click", "menu", "back", "down", "down"}) p.link.hand(s);
+        p.link.wheel(-240);
+        p.link.move(7, 7);
+        go.countDown();
+        java.util.List<String> did = java.util.Collections.emptyList();
+        while (!did.contains("By(7, 7)") && System.nanoTime() - from < 5e9) {
+            Thread.sleep(5);
+            if (Files.exists(Paths.get(a[2], "hand.txt"))) did = Files.readAllLines(Paths.get(a[2], "hand.txt"));
+        }
+        int x = 0, y = 0, moves = 0;
+        StringBuilder rest = new StringBuilder();
+        for (String s : did) {
+            if (s.startsWith("By(") && !s.equals("By(7, 7)")) {
+                String[] by = s.substring(3, s.length() - 1).split(", ");
+                x += Integer.parseInt(by[0]);
+                y += Integer.parseInt(by[1]);
+                moves++;
+            } else rest.append(s).append(' ');
+        }
+        TestPhone.check("500 movements arrive whole, as " + moves + " messages (" + (System.nanoTime() - from) / 1000000 + " ms)", x == 1000 && y == -500);
+        TestPhone.check("then the buttons in their order: " + rest, rest.toString().trim().equals("Click Menu Back Down Wheel(-240) By(7, 7)"));
         p.link.stop();
         System.out.println(TestPhone.bad == 0 ? "ALL GOOD" : TestPhone.bad + " WRONG");
         System.exit(TestPhone.bad);

@@ -34,6 +34,8 @@ final class PlayingScreen {
     private final ImageView play, prev, next, back, skip, subs, audio, full;
     private final Drawable note;
     private long volumeAt;
+    /** The loudest this player can be: 100, or 200 with VLC. */
+    private int most = 100;
 
     PlayingScreen(MainActivity app, Ui ui, boolean wide) {
         this.app = app;
@@ -122,7 +124,7 @@ final class PlayingScreen {
                 // A few times a second is smooth to the ear and light on the network.
                 if (!done && SystemClock.elapsedRealtime() - volumeAt < 60) return;
                 volumeAt = SystemClock.elapsedRealtime();
-                app.volume(Math.round(part * 100));
+                app.volume(Math.round(part * most));
             }
 
             @Override
@@ -257,7 +259,11 @@ final class PlayingScreen {
         full.setImageResource(p.optBoolean("full") ? R.drawable.ic_small : R.drawable.ic_full);
         Ui.show(volume, !p.isNull("vol"));
         Ui.show(hint, p.optBoolean("basic"));
-        if (SystemClock.elapsedRealtime() - volumeAt > 1200) volume.set(p.optInt("vol") / 100f, Ui.INK);
+        if (SystemClock.elapsedRealtime() - volumeAt > 1200) {
+            most = p.optInt("most", 100);
+            volume.mark(most > 100 ? 100f / most : 0);
+            volume.set((float) p.optInt("vol") / most, Ui.INK);
+        }
         time(p, accent);
     }
 

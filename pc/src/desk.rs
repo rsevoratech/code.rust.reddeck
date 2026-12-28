@@ -317,6 +317,9 @@ struct Reader {
     all: IUIAutomationCondition,
     is_tab: IUIAutomationCondition,
     is_button: IUIAutomationCondition,
+    is_edit: IUIAutomationCondition,
+    /// Where each window has its address, if that could be found.
+    places: HashMap<isize, Option<IUIAutomationElement>>,
     /// Where each window has its tab bar, so it is searched only once.
     bars: HashMap<isize, (IUIAutomationElement, bool)>,
 }
@@ -339,12 +342,18 @@ impl Reader {
             }
             let kind = |k: UIA_CONTROLTYPE_ID| ui.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(k.0));
             let (all, is_tab, is_button) = (ui.CreateTrueCondition()?, kind(UIA_TabItemControlTypeId)?, kind(UIA_ButtonControlTypeId)?);
-            Ok(Reader { parts, tabs, all, is_tab, is_button, bars: HashMap::new(), ui })
+            let is_edit = kind(UIA_EditControlTypeId)?;
+            Ok(Reader { parts, tabs, all, is_tab, is_button, is_edit, places: HashMap::new(), bars: HashMap::new(), ui })
         }
     }
 
-    /// Finds the tab bar and whether the window is a private one. Never goes into the web page.
+    /// Finds the tab bar and whether the window is a private one.
     fn search(&self, h: HWND) -> Option<(IUIAutomationElement, bool)> {
+        self.find(h, |k| k == UIA_TabControlTypeId)
+    }
+
+    /// Goes through the frame of a browser window. Never into the web page.
+    fn find(&self, h: HWND, want: impl Fn(UIA_CONTROLTYPE_ID) -> bool) -> Option<(IUIAutomationElement, bool)> {
         unsafe {
             let mut todo = VecDeque::from([(self.ui.ElementFromHandleBuildCache(h, &self.parts).ok()?, 0)]);
             let (mut private, mut seen) = (false, 0);
@@ -353,7 +362,7 @@ impl Reader {
                 let kind = e.CachedControlType().unwrap_or_default();
                 let class = e.CachedClassName().unwrap_or_default().to_string();
                 private |= is_private(&e.CachedName().unwrap_or_default().to_string());
-                if kind == UIA_TabControlTypeId {
+                if want(kind) {
                     return Some((e, private));
                 }
                 let page = kind == UIA_DocumentControlTypeId || kind == UIA_ToolBarControlTypeId || kind == UIA_EditControlTypeId;
@@ -393,6 +402,28 @@ impl Reader {
             }
         }
         None
+    }
+
+    /// What stands in the address bar. Nothing is kept of it but what tiles::page takes for an address.
+    fn address(&mut self, h: HWND) -> Option<String> {
+        let k = h.0 as isize;
+        if !self.places.contains_key(&k) {
+            let bar = self.find(h, |k| k == UIA_ToolBarControlTypeId).map(|b| b.0);
+            let edit = bar.and_then(|b| unsafe { b.FindFirst(TreeScope_Descendants, &self.is_edit) }.ok());
+            self.places.insert(k, edit);
+        }
+        let e = self.places[&k].as_ref()?;
+        match unsafe { e.GetCurrentPropertyValue(UIA_ValueValuePropertyId) } {
+            Ok(v) => Some(v.to_string()),
+            Err(_) => {
+                self.places.remove(&k); // it is looked for again next time
+                None
+            }
+        }
+    }
+
+    fn chosen(&self, e: &IUIAutomationElement) -> bool {
+        unsafe { e.GetCurrentPropertyValue(UIA_SelectionItemIsSelectedPropertyId) }.is_ok_and(|v| bool::try_from(&v).unwrap_or(false))
     }
 
     fn select(&self, e: &IUIAutomationElement) -> bool {
@@ -440,6 +471,11 @@ struct Desk {
     apps: Vec<Open>,
     tabs: Vec<Tab>,
     tiles: Tiles,
+    /// The address each tab had when it was last in view, and its title then. Never leaves this PC.
+    pages: HashMap<String, (String, String)>,
+    remote: bool,
+    /// Without the addresses.
+    quick: bool,
     reader: Option<Reader>,
 }
 
@@ -449,7 +485,7 @@ pub fn default_pins() -> Option<PathBuf> {
 
 impl Desk {
     fn new(pins: Option<PathBuf>, dir: PathBuf) -> Desk {
-        Desk { pins, pinned: (None, vec![]), names: HashMap::new(), apps: vec![], tabs: vec![], tiles: Tiles::new(dir), reader: None }
+        Desk { pins, pinned: (None, vec![]), names: HashMap::new(), apps: vec![], tabs: vec![], tiles: Tiles::new(dir), pages: HashMap::new(), remote: false, quick: false, reader: None }
     }
 }
 
@@ -471,9 +507,19 @@ pub fn run(app: Arc<App>, pins: Option<PathBuf>, rx: Receiver<Msg>) {
         } else {
             rx.recv().ok()
         };
+        d.remote = app.hand.on.load(std::sync::atomic::Ordering::SeqCst);
         match m {
             None => return,
-            Some(Msg::Look(c, has)) => d.send(&c, &has),
+            Some(Msg::Look(c, has)) => {
+                // Finding the address bars takes a second the first time, so the first answer does not wait for it.
+                let first = d.reader.is_none();
+                d.quick = first;
+                let tag = d.send(&c, &has);
+                d.quick = false;
+                if first {
+                    d.send(&c, &tag);
+                }
+            }
             Some(Msg::Icon(c, id)) => {
                 let app = d.apps.iter().find(|a| a.id == id).map(|a| a.source.clone());
                 // Tiles show their picture larger.
@@ -534,6 +580,7 @@ impl Desk {
         }
         if let Some(r) = &mut self.reader {
             r.bars.retain(|h, _| apps.iter().any(|a| a.wins.iter().any(|w| w.h == *h)));
+            r.places.retain(|h, e| e.is_some() && apps.iter().any(|a| a.wins.iter().any(|w| w.h == *h)));
             for a in apps.iter_mut().filter(|a| browser(&a.source)) {
                 for w in a.wins.iter_mut().filter(|w| !w.private) {
                     if unsafe { IsHungAppWindow(w.hwnd()) }.as_bool() {
@@ -542,8 +589,17 @@ impl Desk {
                     let Some((list, private)) = r.list(w.hwnd()) else { continue };
                     w.private = private;
                     let mut tabs = vec![];
+                    // Only the tab in view shows its address; it is remembered for when another one is.
+                    if !self.quick
+                        && let Some((id, n, _, part)) = list.iter().find(|t| t.2)
+                        && let Some(page) = r.address(w.hwnd()).as_deref().and_then(tiles::page)
+                        && r.chosen(part)
+                    {
+                        self.pages.insert(id.clone(), (page, n.title.clone()));
+                    }
                     for (id, n, on, part) in list {
-                        let tile = tiles::owner(&n.title, &self.tiles.list).map(|t| t.id.clone());
+                        let page = self.pages.get(&id).filter(|p| on || p.1 == n.title).map(|p| p.0.as_str());
+                        let tile = tiles::owner(page, &n.title, &self.tiles.list).map(|t| t.id.clone());
                         tabs.push(json!({"id": id, "title": n.title, "on": on, "sound": n.sound, "asleep": n.asleep, "group": n.group, "pinned": n.pinned, "tile": tile}));
                         self.tabs.push(Tab { id, on, tile, win: w.h, part });
                     }
@@ -553,6 +609,8 @@ impl Desk {
                 }
             }
         }
+        let open: std::collections::HashSet<&str> = self.tabs.iter().map(|t| t.id.as_str()).collect();
+        self.pages.retain(|id, _| open.contains(id.as_str()));
         let list: Vec<_> = apps
             .iter()
             .map(|a| {
@@ -571,7 +629,7 @@ impl Desk {
             .iter()
             .map(|t| json!({"id": t.id, "name": t.name, "open": self.window_of(t).is_some() || self.tab_of(t).is_some()}))
             .collect();
-        json!({"t": "desk", "apps": list, "browsers": browsers, "tiles": tiles})
+        json!({"t": "desk", "apps": list, "browsers": browsers, "tiles": tiles, "remote": self.remote})
     }
 
     /// The window of a shortcut's app.
@@ -633,13 +691,15 @@ impl Desk {
         if sent.0 != 0 { Ok(()) } else { Err("The browser did not refresh that tab") }
     }
 
-    fn send(&mut self, c: &Client, has: &str) {
+    /// Returns what the phone has now.
+    fn send(&mut self, c: &Client, has: &str) -> String {
         let mut v = self.look();
         let tag = b64(&sha256(v.to_string().as_bytes())[..9]);
         if tag != has {
-            v["tag"] = tag.into();
+            v["tag"] = tag.clone().into();
             c.send(&v.to_string());
         }
+        tag
     }
 
     fn win(&self, id: &str) -> Option<HWND> {
@@ -733,6 +793,15 @@ mod tests {
         }
         for a in &d.apps {
             println!("{} | {} | open {} | icon {}", a.name, a.source.rsplit('\\').next().unwrap_or(""), a.wins.len(), audio::picture(&a.source, 128).is_some());
+        }
+        if let Some(mut r) = d.reader.take() {
+            for w in d.apps.iter().filter(|a| browser(&a.source)).flat_map(|a| &a.wins).filter(|w| !w.private) {
+                for round in 0..3 {
+                    let t = Instant::now();
+                    let a = r.address(w.hwnd());
+                    println!("address, round {round}: {:?}, bar known {}, says something {}, is an address {}", t.elapsed(), r.places.get(&w.h).is_some_and(|p| p.is_some()), a.is_some(), a.as_deref().and_then(tiles::page).is_some());
+                }
+            }
         }
         for t in &d.tiles.list {
             let picture = t.sign.as_ref().is_some_and(|s| audio::picture(s, 192).is_some());

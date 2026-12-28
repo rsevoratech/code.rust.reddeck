@@ -51,7 +51,7 @@ impl Act {
             "next" => What::Next,
             "seek" => What::Seek(n.filter(|n| (0..=172_800_000).contains(n))?),
             "skip" => What::Skip(n.filter(|n| (-600_000..=600_000).contains(n))?),
-            "vol" => What::Volume(n.filter(|n| (0..=100).contains(n))? as u8),
+            "vol" => What::Volume(n.filter(|n| (0..=200).contains(n))? as u8), // above 100 only VLC goes
             "audio" => What::Audio(n.filter(|n| (-1..1000).contains(n))?),
             "subs" => What::Subs(n.filter(|n| (-1..1000).contains(n))?),
             "full" => What::Full,
@@ -74,6 +74,8 @@ pub struct Player {
     pub next: bool,
     pub seek: bool,
     pub vol: Option<u8>,
+    /// Can go to 200 %.
+    pub loud: bool,
     pub audio: Vec<(i64, String)>,
     pub subs: Vec<(i64, String)>,
     pub audio_on: Option<i64>,
@@ -89,7 +91,7 @@ impl Player {
     fn json(&self, with_pos: bool) -> Value {
         let list = |l: &[(i64, String)]| l.iter().map(|t| json!([t.0, t.1])).collect::<Vec<_>>();
         let mut v = json!({"id": self.id, "name": self.name, "title": self.title, "by": self.by, "on": self.playing,
-            "dur": self.dur, "prev": self.prev, "next": self.next, "seek": self.seek, "vol": self.vol,
+            "dur": self.dur, "prev": self.prev, "next": self.next, "seek": self.seek, "vol": self.vol, "most": if self.loud { 200 } else { 100 },
             "audio": list(&self.audio), "subs": list(&self.subs), "audioOn": self.audio_on, "subsOn": self.subs_on,
             "full": self.full, "basic": self.basic, "film": self.film});
         if with_pos {
@@ -196,7 +198,8 @@ impl Vlc {
             prev: true,
             next: true,
             seek: dur > 0,
-            vol: Some((secs("volume") * 100.0 / 256.0).round().min(100.0) as u8),
+            vol: Some((secs("volume") * 100.0 / 256.0).round().min(200.0) as u8),
+            loud: true,
             audio,
             subs,
             audio_on: self.audio_on,
@@ -421,7 +424,7 @@ mod tests {
     fn only_known_actions_in_range() {
         let p = |a: &str, v: Value| Act::parse(&json!({"p": "x", "a": a, "v": v})).map(|a| a.what);
         assert_eq!(p("vol", 40.into()), Some(What::Volume(40)));
-        assert_eq!(p("vol", 101.into()), None);
+        assert_eq!(p("vol", 201.into()), None);
         assert_eq!(p("vol", (-1).into()), None);
         assert_eq!(p("vol", "40".into()), None);
         assert_eq!(p("subs", (-1).into()), Some(What::Subs(-1)));

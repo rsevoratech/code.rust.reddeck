@@ -3,6 +3,7 @@
 mod audio;
 mod desk;
 mod films;
+mod hand;
 mod hub;
 mod media;
 mod net;
@@ -89,6 +90,7 @@ fn main() {
         .or_else(|| Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Red Deck")))
         .unwrap_or_else(|| stop("Windows did not name a folder for settings."));
     let store = store::Store::open(&dir).unwrap_or_else(|e| stop(&format!("Red Deck could not read its settings.\n{e}")));
+    let hand = hand::Hand::new(store.remote);
     let (tx, rx) = std::sync::mpsc::channel();
     let (films_tx, films_rx) = std::sync::mpsc::channel();
     let (desk_tx, desk_rx) = std::sync::mpsc::channel();
@@ -99,6 +101,7 @@ fn main() {
         hub: tx,
         films: films_tx,
         desk: desk_tx,
+        hand,
         dir: dir.clone(),
         playing: AtomicBool::new(false),
         shelf: Mutex::new(vec![]),

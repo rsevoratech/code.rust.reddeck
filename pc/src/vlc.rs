@@ -154,7 +154,7 @@ impl Cmd {
             Cmd::Next => "pl_next".into(),
             Cmd::Full => "fullscreen".into(),
             Cmd::Seek(s) => format!("seek&val={}", s.max(0)),
-            Cmd::Volume(p) => format!("volume&val={}", p.min(100) as u32 * 256 / 100),
+            Cmd::Volume(p) => format!("volume&val={}", p.min(200) as u32 * 256 / 100),
             Cmd::Audio(n) => format!("audio_track&val={n}"),
             Cmd::Subs(n) => format!("subtitle_track&val={n}"),
         }
