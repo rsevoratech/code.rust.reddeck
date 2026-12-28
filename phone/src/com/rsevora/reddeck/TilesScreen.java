@@ -21,7 +21,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * The first screen: what plays now, the magic remote and the lock, and below them the web pages and apps the user
+ * The first screen: what plays now, TV mode, the magic remote and the lock, and below them the web pages and apps the user
  * chose. The PC goes to the one that is open already, or opens it.
  */
 final class TilesScreen {
@@ -98,7 +98,7 @@ final class TilesScreen {
 
     /** Built again only when something in it changed. */
     void refresh() {
-        StringBuilder s = new StringBuilder().append(remote);
+        StringBuilder s = new StringBuilder().append(remote).append(app.hasTv());
         for (int i = 0; i < tiles.length(); i++) {
             JSONObject t = tiles.optJSONObject(i);
             String id = t.optString("id");
@@ -107,6 +107,7 @@ final class TilesScreen {
         if (s.toString().equals(shape)) return;
         shape = s.toString();
         two.removeAllViews();
+        if (app.hasTv() != null) two.addView(tv(app.hasTv()), ui.margins(new LinearLayout.LayoutParams(0, -1, 10), 0, 0, 12, 0));
         if (remote != null) two.addView(remote(), ui.margins(new LinearLayout.LayoutParams(0, -1, 17), 0, 0, 12, 0));
         two.addView(new Hold(), new LinearLayout.LayoutParams(0, -1, 10));
         grid.removeAllViews();
@@ -126,13 +127,20 @@ final class TilesScreen {
         ImageView i = new ImageView(app);
         i.setImageResource(icon);
         i.setImageTintList(ColorStateList.valueOf(color));
-        l.addView(i, ui.box(28, 28));
+        LinearLayout top = ui.row();
+        top.addView(i, ui.box(28, 28));
+        if (under != null) top.addView(ui.text(under, 13, Ui.SOFT, ui.normal, 1), ui.margins(ui.box(-2, -2), 10, 0, 0, 0));
+        l.addView(top);
         l.addView(new View(app), new LinearLayout.LayoutParams(1, 0, 1));
-        LinearLayout words = ui.row();
-        words.setBaselineAligned(true);
-        words.addView(ui.text(word, 17, color, ui.strong, 1));
-        if (under != null) words.addView(ui.text(under, 13, Ui.SOFT, ui.normal, 1), ui.margins(ui.box(-2, -2), 8, 0, 0, 0));
-        l.addView(words);
+        l.addView(ui.text(word, 17, color, ui.strong, 1));
+    }
+
+    /** Red while the monitor is a TV. */
+    private View tv(boolean on) {
+        LinearLayout l = ui.column();
+        ui.press(l, on ? Ui.RED : Ui.GLASS, 26, on ? "TV mode, on" : "TV mode", v -> app.tv());
+        fill(l, R.drawable.ic_tv, "TV", null, on ? Ui.ON_LIGHT : Ui.INK);
+        return l;
     }
 
     private View remote() {

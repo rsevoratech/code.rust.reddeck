@@ -200,6 +200,11 @@ final class Link {
         act("{\"t\":\"lock\"}");
     }
 
+    /** A key of TV mode's remote; "open" and "close" start and end it. */
+    void tv(String key) {
+        act("{\"t\":\"tv\",\"a\":\"" + key + "\"}");
+    }
+
     /** One of the remote's fixed actions. */
     void hand(String action) {
         act("{\"t\":\"hand\",\"a\":\"" + action + "\"}");

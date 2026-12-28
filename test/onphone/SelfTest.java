@@ -26,7 +26,7 @@ public final class SelfTest {
         });
         link.start();
         String one = in.poll(12, TimeUnit.SECONDS), two = in.poll(6, TimeUnit.SECONDS);
-        System.out.println(("connected to the PC".equals(one) && "message state".equals(two) ? "ok    " : "WRONG ") + "pairing from the phone: " + one + ", " + two);
+        System.out.println(("connected to the PC".equals(one) && two != null && two.startsWith("message ") ? "ok    " : "WRONG ") + "pairing from the phone: " + one + ", " + two);
         System.exit(0);
     }
 }

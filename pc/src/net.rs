@@ -1,6 +1,7 @@
 //! The encrypted link. Every connection is TLS with this PC's own certificate, which the phone
 //! recognises by the fingerprint it read from the QR picture. Nothing is answered before sign-in.
-use crate::{desk, films, hand};
+use crate::{desk, films, hand, tv};
+use crate::films::Who;
 use crate::hub::Ev;
 use crate::store::{Pairing, Store, try_code};
 use rustls::ServerConnection;
@@ -26,6 +27,7 @@ pub struct App {
     pub films: Sender<films::Msg>,
     pub desk: Sender<desk::Msg>,
     pub hand: Arc<hand::Hand>,
+    pub tv: tv::Tv,
     /// Where the settings are.
     pub dir: std::path::PathBuf,
     /// Whether VLC plays something now; background work waits meanwhile.
@@ -210,21 +212,22 @@ fn serve(app: Arc<App>, sock: TcpStream, config: Arc<rustls::ServerConfig>) -> i
         c.push(me.clone());
     }
     let _ = app.hub.send(Ev::Joined(me.clone()));
+    me.send(&app.tv.state());
     (app.changed)();
     while let Ok(line) = lines.next(&me.sock, &me.tls, None) {
         let Ok(v) = serde_json::from_str::<Value>(&line) else { break };
         match v["t"].as_str() {
             Some("ping") => me.send("{\"t\":\"pong\"}"),
             Some("films") => {
-                let _ = app.films.send(films::Msg::List(me.clone()));
+                let _ = app.films.send(films::Msg::List(Who::Phone(me.clone())));
             }
             Some("pic") => {
-                let _ = app.films.send(films::Msg::Picture(me.clone(), v["id"].as_str().unwrap_or("").into()));
+                let _ = app.films.send(films::Msg::Picture(Who::Phone(me.clone()), v["id"].as_str().unwrap_or("").into()));
             }
             Some("open") => {
                 let at = v["at"].as_i64().filter(|a| (0..=172_800_000).contains(a)).unwrap_or(0);
                 films::HURRY.store(true, SeqCst);
-                let _ = app.films.send(films::Msg::Open(me.clone(), v["id"].as_str().unwrap_or("").into(), at));
+                let _ = app.films.send(films::Msg::Open(Who::Phone(me.clone()), v["id"].as_str().unwrap_or("").into(), at));
             }
             Some("desk") => {
                 let _ = app.desk.send(desk::Msg::Look(me.clone(), v["has"].as_str().unwrap_or("").into()));
@@ -245,6 +248,11 @@ fn serve(app: Arc<App>, sock: TcpStream, config: Arc<rustls::ServerConfig>) -> i
                 Some(hand::Do::By(..) | hand::Do::Wheel(_)) => {}
                 _ => me.send("{\"t\":\"note\",\"s\":\"Magic remote is off on the PC\"}"),
             },
+            Some("tv") => {
+                if let Some(k) = tv::Key::parse(&v) {
+                    tv::key(&app, k);
+                }
+            }
             Some("lock") => {
                 if crate::system::lock() {
                     let _ = app.hub.send(Ev::Hush);

@@ -18,7 +18,7 @@ if ($Preview) {
 
 Invoke-Step 'resources' "$bt\aapt2.exe" @('compile', '--dir', "$here\res", '-o', "$out\res.zip")
 Invoke-Step 'package' "$bt\aapt2.exe" @('link', '-o', "$out\base.apk", '-I', $android, '--manifest', $manifest,
-    '--min-sdk-version', '28', '--target-sdk-version', '35', '--version-code', '13', '--version-name', '0.7.0',
+    '--min-sdk-version', '28', '--target-sdk-version', '35', '--version-code', '14', '--version-name', '0.8.0',
     '--rename-manifest-package', $(if ($Preview) { 'com.rsevora.reddeck.preview' } else { 'com.rsevora.reddeck' }), '--proguard', "$out\keep.txt", '-A', "$here\assets", '--java', "$out\gen", "$out\res.zip")
 $src = Get-ChildItem "$here\src", "$out\gen" -Recurse -Filter *.java | ForEach-Object FullName
 if ($Preview) { $src = @($src | Where-Object { $_ -notlike '*\ScanView.java' }) + @(Get-ChildItem "$here\..\test\onphone\preview" -Filter *.java | ForEach-Object FullName) }

@@ -3,7 +3,7 @@
 # its own VLC and Edge on a hidden desktop. Everything is removed at the end.
 # The test copy says itself what stands where (onphone\preview\Probe.java), so nothing waits longer than it has to.
 # -Only runs parts of it. -Pictures also keeps pictures of the screens in test\shots, which takes longer.
-param([switch]$Pictures, [string]$Exe = "$PSScriptRoot\..\pc\target\debug\RedDeck.exe", [switch]$NoTabs, [ValidateSet('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'remote', 'films', 'turn', 'lost')][string[]]$Only = @('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'remote', 'films', 'turn', 'lost'))
+param([switch]$Pictures, [string]$Exe = "$PSScriptRoot\..\pc\target\debug\RedDeck.exe", [switch]$NoTabs, [ValidateSet('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'remote', 'films', 'turn', 'tv', 'lost')][string[]]$Only = @('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'remote', 'films', 'turn', 'tv', 'lost'))
 $ErrorActionPreference = 'Stop'; . "$PSScriptRoot\hidden.ps1"
 $root = Split-Path $PSScriptRoot; $adb = "$root\.tools\sdk\platform-tools\adb.exe"; $app = 'com.rsevora.reddeck.preview'
 $tmp = Join-Path $env:TEMP "red-deck-ui-$PID"; New-Item -ItemType Directory "$tmp\films\Other", "$tmp\films\Test", "$tmp\pins" -Force | Out-Null
@@ -93,7 +93,7 @@ try {
     New-Item -ItemType Directory "$tmp\data\shortcuts" | Out-Null; $wide = 'https://example.com/else?a=1&b=2'
     "Second | https://example.com/second | Second page`nElsewhere | $wide`nNotes | https://example.com/n`nMail | https://example.com/m`nMaps | https://example.com/p" | Out-File -Encoding utf8 "$tmp\data\shortcuts.txt"
     Add-Type -AssemblyName System.Drawing; $s = [IO.File]::Create("$tmp\data\shortcuts\Second.ico"); [Drawing.SystemIcons]::Shield.Save($s); $s.Close()
-    $run = "`"$Exe`" --port 48811 --dir `"$tmp\data`" --vlcrc `"$tmp\vlcrc`" --films `"$tmp\films`" --pins `"$tmp\pins`" --only powershell.exe --opened `"$tmp\opened.txt`" --hand `"$tmp\hand.txt`""
+    $run = "`"$Exe`" --port 48811 --dir `"$tmp\data`" --vlcrc `"$tmp\vlcrc`" --films `"$tmp\films`" --pins `"$tmp\pins`" --only powershell.exe --opened `"$tmp\opened.txt`" --hand `"$tmp\hand.txt`" --tv-site $(([Uri]"$PSScriptRoot\service.html").AbsoluteUri) --tv-log `"$tmp\tv.txt`""
     $deck = [Hidden]::Start("$run --pair-file `"$tmp\qr.txt`"")
     [void](Until 10000 { Test-Path "$tmp\qr.txt" })
     # --- the phone side
@@ -250,6 +250,25 @@ try {
     [void](Tap 'Apps and tabs'); Check 'the apps are there sideways' ((See 'Test pad') -ne $null); Shot 'wide-tabs'; [void](Tap 'Films'); [void](See 'Other Film'); Shot 'wide-films'
     Check 'and a film opens sideways' ((Tap 'Other Film') -and (See '*on the PC') -ne $null); Shot 'wide-film'; Shell input keyevent KEYCODE_BACK
     Turn 0
+    }
+    # --- TV mode
+    if ($Only -contains 'tv') {
+    function Says($what, $ms = 6000) { Until $ms { @(Get-Content "$tmp\tv.txt" -ErrorAction SilentlyContinue) -contains $what } }
+    [void][Hidden]::Picture("$Shots\pc-window.png", 108) # allows the pointer
+    [void](Tap 'Shortcuts'); Shot 'tv-tile'; Check 'its tile opens TV mode' ((Tap 'TV mode') -and (See 'Close TV mode') -ne $null -and (Says 'home' 20000)); Start-Sleep 1; Shot 'tv'
+    # Held, an arrow goes on by itself: from the first service to the last.
+    [void](Tap 'Down'); Start-Sleep -Milliseconds 300; [void](Tap 'Down'); $r = See 'Right'; Drag $r.X $r.Y $r.X $r.Y 1100; [void](Tap 'OK')
+    Check 'an arrow that is held goes on, and OK opens the service' ((See 'YouTube') -ne $null -and (Says 'page Test service' 15000)); Shot 'tv-site'
+    Check 'the pointer is one tap away' ((Until 9000 { [void](Tap 'Pointer' 1000); (See 'Pointer pad' 700) -ne $null })); Start-Sleep -Milliseconds 800
+    Shell input keyevent KEYCODE_BACK; Check 'and leads back to the arrows' ((See 'Close TV mode') -ne $null)
+    Shell input keyevent KEYCODE_VOLUME_UP; Check "the phone's volume keys are the TV's" (Until 3000 { @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue)[-1] -eq 'Louder' })
+    Start-Sleep -Milliseconds 800; Shell input keyevent KEYCODE_BACK; Check 'Back of the phone only hides the remote' ((See 'TV mode, on') -ne $null); Shot 'tv-on'
+    [void](Tap 'TV mode, on'); Check 'Home leaves the service' ((Tap 'Home') -and (See 'On the TV') -ne $null -and (Gone 'YouTube'))
+    [void](Tap 'Play'); Check 'Play goes on with the last film' ((See 'Playing on the TV' 9000) -ne $null -and (Until 6000 { (Vlc).state -eq 'playing' })); Shot 'tv-film'
+    Turn 1; Check 'it works sideways' ((See 'OK') -ne $null -and (Tap 'OK') -and (Until 4000 { (Vlc).state -eq 'paused' }) -and (See 'Paused') -ne $null); Shot 'wide-tv'; Turn 0
+    Check 'Back ends the film' ((Tap 'Back') -and (See 'On the TV' 6000) -ne $null -and (Until 4000 { (Vlc).state -eq 'stopped' }))
+    Check 'closing it leads to the shortcuts' ((Tap 'Close TV mode') -and (See 'Elsewhere') -ne $null -and (See 'TV mode') -ne $null)
+    [void][Hidden]::Picture("$Shots\pc-window-off.png", 108)
     }
     # --- nothing plays, then the PC goes away and comes back
     if ($Only -contains 'lost') {

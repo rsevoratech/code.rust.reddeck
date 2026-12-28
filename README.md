@@ -1,6 +1,6 @@
 # Red Deck
 
-An old Android phone as a control deck for a Windows PC. Four screens:
+An old Android phone as a control deck for a Windows PC. Four screens, and a TV mode:
 
 - **Shortcuts** - what plays now, then web pages and apps as icons. A tap goes to the open tab or window, or opens it
   where there is none. The **magic remote** turns the whole screen into a pad: hold it and point the phone, or slide, to
@@ -12,6 +12,10 @@ An old Android phone as a control deck for a Windows PC. Four screens:
 - **Films** - a folder of films (first D:\Movies, else Videos), with the places where VLC left them, sorted into shelves;
   films that belong together are one card.
   One that is still being downloaded has a shelf of its own until all of it is there; samples are left out.
+- **TV mode** - the monitor becomes a TV: a full-screen home page with the films and tiles for Hotstar, Prime Video,
+  Netflix and YouTube, and the phone its remote, with arrows, OK, Back and Home. Films play in VLC. Services are their
+  websites in a full-screen window of their own, larger than on a desk; the arrows move a red frame through them, and
+  the pointer of the magic remote is there for what the arrows miss. The first sign-in needs the PC's keyboard.
 
 - `pc/` – the PC program, Rust. Build: `cargo build --release` in `pc`.
 - `phone/` – the phone app, plain Java, Android 9 or newer. Build: `phone/build.ps1`.
@@ -23,6 +27,7 @@ with its settings, its firewall rule and its change to VLC.
 - `test/run.ps1` – runs the PC program on a hidden desktop with its own VLC and a silent player, and
   plays the phone against it with the app's own link code. `-Tls TLSv1.3` tests the newer encryption.
 - `test/desk.ps1` – apps, windows and browser tabs, on a hidden desktop with an Edge profile of its own.
+- `test/tv.ps1` – TV mode on a hidden desktop, with a page of its own (`test/service.html`) instead of the real services.
 - `test/setup.ps1` – installs, updates and removes a test build, with folders and registry entries of its own.
 - `test/on-phone.ps1` – runs the shrunk app code on a phone with USB debugging on: reading the picture and pairing.
 - `test/ui.ps1` – uses the app on a phone like a hand would: taps, drags, swipes, turning. Build the test copy first
@@ -59,6 +64,11 @@ from the browser's address bar, kept only in memory, and never leaves the PC.
 - Pictures of windows (`shots.rs`) are taken only while the phone shows that screen, are never written to a file by Red
   Deck, and leave the phone's memory with that screen. There are none of private windows, of browsers whose private
   windows cannot be told apart (all but Edge and Chrome), or of programs that forbid recording their window.
+- TV mode (`tv.rs`) runs in the browser part of Windows (WebView2) and opens no port. The phone sends one of twelve keys.
+  The home page comes out of the program itself and can load nothing else; it names films by their id and services by
+  their place in a fixed list. Services see none of that: they get no messages, downloads, windows, camera or place,
+  only encrypted pages, and a folder for sign-ins apart from the browser (`%LOCALAPPDATA%\Red Deck\tv`). The script
+  for the arrows (`tv/arrows.js`) sends nothing anywhere; of its answer only a place to click and four keys count.
 - Without the firewall rule the program listens only on this PC itself (enough for a USB cable).
   "Allow on Wi-Fi" adds a rule for this one program file and devices on the same network.
 - VLC's remote control is bound to this PC and has a random password. The settings from before are
@@ -68,6 +78,8 @@ from the browser's address bar, kept only in memory, and never leaves the PC.
 
 - VLC is linked by itself: the program turns on VLC's own web interface in its settings file. A VLC that was open
   before that has only play, previous, next and volume until it is started again.
+- TV mode goes to a monitor beside the laptop's own screen if there is one. Its browser part runs only while it is open,
+  and one service at a time. How sharp a service is, is up to the service.
 - Tabs are read the way a screen reader does it, so no browser extension is needed. Nothing is read unless the phone
   shows that screen, and never the web page itself.
 - The icon is drawn in `pc/build.rs` (for the program file) and `phone/res/drawable/icon_front.xml`, in the same units.

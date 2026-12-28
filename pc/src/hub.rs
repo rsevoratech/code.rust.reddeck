@@ -123,7 +123,7 @@ struct Vlc {
     file: String,
 }
 
-const VLC: &str = "vlc";
+pub const VLC: &str = "vlc";
 
 impl Vlc {
     fn refresh(&mut self, cmd: Option<vlc::Cmd>) {
@@ -242,7 +242,7 @@ pub fn run(app: Arc<App>, rx: Receiver<Ev>) {
     let tell = app.hub.clone();
     let mut h = Hub { app, tell, media: None, vlc: Vlc::default(), players: vec![], at: Instant::now(), others: vec![], others_at: Instant::now(), programs: vec![], sounds: vec![], icons: HashMap::new(), looked_at: None, art: HashMap::new() };
     loop {
-        if h.app.clients.lock().unwrap().is_empty() {
+        if h.app.clients.lock().unwrap().is_empty() && !h.app.tv.on() {
             (h.media, h.vlc, h.players, h.looked_at) = (None, Vlc::default(), vec![], None);
             h.art.clear();
             match rx.recv() {
@@ -290,7 +290,7 @@ impl Hub {
                 }
             }
         }
-        if self.app.clients.lock().unwrap().is_empty() {
+        if self.app.clients.lock().unwrap().is_empty() && !self.app.tv.on() {
             return;
         }
         if self.media.is_none() {
@@ -391,6 +391,11 @@ impl Hub {
         }
         new.extend(self.vlc.player(&self.app.shelf.lock().unwrap()));
         self.app.playing.store(new.iter().any(|p| p.id == VLC && p.playing), SeqCst);
+        if self.app.tv.on() {
+            // A film that came to its end counts as closed; its title is gone then.
+            let film = new.iter().find(|p| p.id == VLC && !p.film.is_empty() && !p.title.is_empty());
+            self.app.tv.tell(crate::tv::Msg::Vlc(film.map(|p| (p.film.clone(), p.playing))));
+        }
         let all = self.app.clients.lock().unwrap().clone();
         let old: Vec<_> = all.iter().filter(|c| !joined.iter().any(|j| Arc::ptr_eq(c, j))).cloned().collect();
         let text = json!({"t": "state", "players": new.iter().map(|p| p.json(true)).collect::<Vec<_>>()}).to_string();

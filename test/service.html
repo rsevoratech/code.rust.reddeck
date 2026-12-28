@@ -1,0 +1,22 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Test service</title><style>
+body{margin:0;background:#101624;color:#fff;font:16px sans-serif}nav{position:sticky;top:0;display:flex;gap:24px;padding:20px 40px;background:#101624;z-index:2}
+a,button{color:#fff}.line{display:flex;gap:16px;padding:16px 40px;overflow:hidden}.line.far{overflow-x:auto}.line a{flex:none;width:260px;height:150px;border-radius:10px;overflow:hidden}
+.line img{width:260px;height:150px;display:block}.high{height:700px}dialog{padding:40px}
+#film{position:fixed;inset:0;background:#000}#film video{width:100%;height:100%;object-fit:cover}#bar{position:absolute;left:0;right:0;bottom:0;padding:30px;display:flex;gap:20px;justify-content:center;opacity:0}#bar.on{opacity:1}
+</style></head><body><script>
+const film=location.search==='?film',say=s=>document.title=s;
+if(film){
+ document.body.innerHTML='<div id="film"><video muted autoplay></video><div id="bar"><button id="s">Subtitles</button><button id="n">Next</button></div></div>';
+ const c=document.createElement('canvas');c.width=320;c.height=180;const g=c.getContext('2d');setInterval(()=>{g.fillStyle='hsl('+Date.now()/20%360+' 60% 40%)';g.fillRect(0,0,320,180)},100);
+ document.querySelector('video').srcObject=c.captureStream(10);
+ let t;addEventListener('mousemove',()=>{bar.classList.add('on');clearTimeout(t);t=setTimeout(()=>bar.classList.remove('on'),4000)});
+ addEventListener('keydown',e=>{if(e.isTrusted)say('got '+e.code)});say('A film');
+}else if(location.search){document.body.innerHTML='<nav><a href="#x" id="only">Only link</a></nav><a href="#m" id="menu" style="position:absolute;left:20px;top:300px;width:60px;height:50px;background:#345"></a><a href="#f" id="far" style="position:absolute;left:300px;top:420px;width:200px;height:120px;background:#3b5"></a>';say('Page '+location.search.slice(1))}
+else{
+ const pic='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="260" height="150"><rect width="260" height="150" fill="#3b5"/></svg>');
+ const line=(n,k,cl='')=>'<div class="line '+cl+'">'+[...Array(k)].map((_,i)=>`<a href="#${n}${i+1}" id="${n}${i+1}"><img src="${pic}" alt="${n}${i+1}"></a>`).join('')+'</div>';
+ document.body.innerHTML='<nav><a href="#home" id="home">Home</a><a href="?two" target="_blank" id="two">Two</a><a href="?film" id="film-link">Film</a><button id="ask">Ask</button></nav>'+line('a',4)+line('b',9)+line('c',12,'far')+'<div class="high"></div>'+line('d',4)+'<dialog><button id="yes">Yes</button> <button id="no">No</button></dialog>';
+ const d=document.querySelector('dialog');ask.onclick=()=>d.showModal();d.addEventListener('close',()=>say('dialog closed'));
+ }
+if(!film)addEventListener('click',e=>{const t=e.target.closest('a,button');if(!t||t.id==='two'||t.id==='film-link')return;e.preventDefault();const r=t.getBoundingClientRect(),off=Math.round(Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2));say('clicked '+t.id+(e.isTrusted?' real':' false')+' off '+off);if(t.id==='yes')document.querySelector('dialog').close()});
+</script></body></html>

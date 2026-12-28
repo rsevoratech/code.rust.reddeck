@@ -23,10 +23,39 @@ use windows::Win32::System::Threading::{CREATE_NO_WINDOW, IDLE_PRIORITY_CLASS};
 use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
 use windows::core::{GUID, PCWSTR};
 
+/// Who asks: a phone, or the home page of TV mode.
+#[derive(Clone)]
+pub enum Who {
+    Phone(Arc<Client>),
+    Tv,
+}
+
+impl Who {
+    fn send(&self, app: &App, line: &str) {
+        match self {
+            Who::Phone(c) => c.send(line),
+            Who::Tv => app.tv.tell(crate::tv::Msg::Line(line.into())),
+        }
+    }
+    fn is(&self, other: &Who) -> bool {
+        match (self, other) {
+            (Who::Phone(a), Who::Phone(b)) => Arc::ptr_eq(a, b),
+            (Who::Tv, Who::Tv) => true,
+            _ => false,
+        }
+    }
+    fn here(&self, app: &App) -> bool {
+        match self {
+            Who::Phone(c) => app.clients.lock().unwrap().iter().any(|o| Arc::ptr_eq(o, c)),
+            Who::Tv => app.tv.on(),
+        }
+    }
+}
+
 pub enum Msg {
-    List(Arc<Client>),
-    Picture(Arc<Client>, String),
-    Open(Arc<Client>, String, i64),
+    List(Who),
+    Picture(Who, String),
+    Open(Who, String, i64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -255,7 +284,7 @@ struct Shelf {
     known: HashMap<String, Known>,
     /// Films that are new or have changed, still to be looked at, and who waits for that.
     todo: Vec<String>,
-    asking: Vec<Arc<Client>>,
+    asking: Vec<Who>,
     /// No picture could be made of these; not tried again until they change.
     without: HashSet<String>,
     /// The film a picture is being chosen for, how many spots were seen, and the best so far.
@@ -268,7 +297,7 @@ pub fn run(app: Arc<App>, dir: PathBuf, rx: Receiver<Msg>) {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
     let mut s = Shelf { app, dir: dir.join("pictures"), known: HashMap::new(), todo: vec![], asking: vec![], without: HashSet::new(), trying: None, faces: None };
-    let mut later: Vec<(Arc<Client>, String)> = vec![];
+    let mut later: Vec<(Who, String)> = vec![];
     loop {
         // Pictures take seconds each, so everything else goes first.
         let m = if later.is_empty() && s.todo.is_empty() {
@@ -287,19 +316,18 @@ pub fn run(app: Arc<App>, dir: PathBuf, rx: Receiver<Msg>) {
             Some(Msg::Open(c, id, at)) => {
                 HURRY.store(false, SeqCst);
                 if let Err(why) = s.open(&id, at) {
-                    c.send(&json!({"t": "note", "s": why}).to_string());
+                    c.send(&s.app, &json!({"t": "note", "s": why}).to_string());
                 }
             }
             Some(Msg::Picture(c, id)) if s.file(&id).is_some_and(|f| f.exists()) => s.send_picture(&c, &id),
             Some(Msg::Picture(c, id)) => {
-                if !later.iter().any(|l| l.1 == id && Arc::ptr_eq(&l.0, &c)) && later.len() < 100 {
+                if !later.iter().any(|l| l.1 == id && l.0.is(&c)) && later.len() < 100 {
                     later.push((c, id));
                 }
             }
             None if !s.todo.is_empty() => s.look(),
             None => {
-                let here = s.app.clients.lock().unwrap().clone();
-                later.retain(|l| here.iter().any(|c| Arc::ptr_eq(c, &l.0)));
+                later.retain(|l| l.0.here(&s.app));
                 // One that needs less goes first when there is no room for the next.
                 let begun = later.iter().position(|l| s.trying.as_ref().is_some_and(|t| t.0 == l.1)).filter(|i| s.may_work(&later[*i].1));
                 let Some(i) = begun.or_else(|| later.iter().position(|l| s.may_work(&l.1))) else { continue };
@@ -339,7 +367,7 @@ impl Shelf {
         self.app.store.lock().unwrap().films.clone().map(PathBuf::from).or_else(default_folder)
     }
 
-    fn list(&mut self, c: &Arc<Client>) {
+    fn list(&mut self, c: &Who) {
         let root = self.root();
         let films = root.as_deref().map(scan).unwrap_or_default();
         *self.app.shelf.lock().unwrap() = films.clone();
@@ -347,7 +375,7 @@ impl Shelf {
         self.send_list(c, &films);
         // Looking into a film can take half a second, so the list does not wait for it.
         self.todo = films.iter().rev().filter(|f| self.known.get(&f.id).is_none_or(|k| k.stamp != stamp(&f.path))).map(|f| f.id.clone()).collect();
-        if !self.todo.is_empty() && !self.asking.iter().any(|a| Arc::ptr_eq(a, c)) {
+        if !self.todo.is_empty() && !self.asking.iter().any(|a| a.is(c)) {
             self.asking.push(c.clone());
         }
     }
@@ -361,8 +389,7 @@ impl Shelf {
         }
         if self.todo.is_empty() {
             let films = self.app.shelf.lock().unwrap().clone();
-            let here = self.app.clients.lock().unwrap().clone();
-            for c in std::mem::take(&mut self.asking).iter().filter(|a| here.iter().any(|c| Arc::ptr_eq(c, a))) {
+            for c in std::mem::take(&mut self.asking).iter().filter(|a| a.here(&self.app)) {
                 self.send_list(c, &films);
             }
         }
@@ -379,7 +406,7 @@ impl Shelf {
         }
     }
 
-    fn send_list(&self, c: &Client, films: &[Film]) {
+    fn send_list(&self, c: &Who, films: &[Film]) {
         let left = left_at();
         let list: Vec<_> = films
             .iter()
@@ -394,12 +421,17 @@ impl Shelf {
             .collect();
         let root = self.root();
         let folder = root.as_deref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
-        c.send(&json!({"t": "films", "list": list, "folder": folder}).to_string());
+        c.send(&self.app, &json!({"t": "films", "list": list, "folder": folder}).to_string());
     }
 
-    fn send_picture(&self, c: &Client, id: &str) {
+    fn send_picture(&self, c: &Who, id: &str) {
+        if let Who::Tv = c {
+            // Its page reads the file itself.
+            let ok = self.file(id).is_some_and(|f| f.exists());
+            return c.send(&self.app, &json!({"t": "pic", "id": id, "ok": ok}).to_string());
+        }
         let data = self.file(id).and_then(|f| std::fs::read(f).ok()).filter(|d| d.len() < 1024 * 1024);
-        c.send(&json!({"t": "pic", "id": id, "data": data.map(|d| b64(&d))}).to_string());
+        c.send(&self.app, &json!({"t": "pic", "id": id, "data": data.map(|d| b64(&d))}).to_string());
     }
 
     /// Takes the next look at a film whose picture is still to be chosen. True when that is settled.

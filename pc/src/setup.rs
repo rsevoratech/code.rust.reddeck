@@ -123,7 +123,7 @@ pub fn install() -> Result<(), String> {
 
 /// Takes everything away that Red Deck put on this PC. Nothing else in its folders is touched.
 pub fn uninstall(quiet: bool) -> Result<(), String> {
-    let ask = w!("Remove Red Deck from this PC?\n\nPaired phones, your shortcuts and the film pictures it made are deleted. Your films stay.");
+    let ask = w!("Remove Red Deck from this PC?\n\nPaired phones, your shortcuts, the film pictures it made and the sign-ins of TV mode are deleted. Your films stay.");
     if !quiet && unsafe { MessageBoxW(None, ask, w!("Red Deck"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) } != IDYES {
         return Ok(());
     }
@@ -137,6 +137,13 @@ pub fn uninstall(quiet: bool) -> Result<(), String> {
     }
     for d in ["pictures", "shortcuts"] {
         let _ = std::fs::remove_dir_all(data.join(d));
+    }
+    // The browser part of TV mode lets go of its files a moment after the program ended.
+    for _ in 0..30 {
+        if std::fs::remove_dir_all(data.join("tv")).is_ok() || !data.join("tv").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
     }
     for f in ["red-deck.dat", "shortcuts.txt"] {
         let _ = std::fs::remove_file(data.join(f));

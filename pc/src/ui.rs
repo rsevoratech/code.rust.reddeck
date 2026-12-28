@@ -385,7 +385,7 @@ fn click(h: HWND, id: usize) {
                     let done = u.app.store.lock().unwrap().set_films(f);
                     u.note = done.err().map(|e| format!("The folder could not be saved: {e}")).unwrap_or_default();
                     for c in u.app.clients.lock().unwrap().iter() {
-                        let _ = u.app.films.send(films::Msg::List(c.clone()));
+                        let _ = u.app.films.send(films::Msg::List(films::Who::Phone(c.clone())));
                     }
                 });
             }

@@ -138,6 +138,7 @@ pub fn current_link() -> Option<Link> {
 pub enum Cmd {
     Toggle,
     Pause,
+    Stop,
     Prev,
     Next,
     Full,
@@ -152,6 +153,7 @@ impl Cmd {
         match self {
             Cmd::Toggle => "pl_pause".into(),
             Cmd::Pause => "pl_forcepause".into(), // leaves a paused one paused
+            Cmd::Stop => "pl_stop".into(),
             Cmd::Prev => "pl_previous".into(),
             Cmd::Next => "pl_next".into(),
             Cmd::Full => "fullscreen".into(),

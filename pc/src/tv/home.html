@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Red Deck TV</title>
+<style>
+@font-face{font-family:Outfit;src:url(outfit.ttf);font-weight:100 900}
+:root{color-scheme:dark;--bg:#120c0d;--ink:#fff6f2;--soft:#c4b8b4;--red:#ff5a4d}
+*{box-sizing:border-box;margin:0;min-width:0}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:Outfit,"Segoe UI",sans-serif;cursor:none;user-select:none}
+.mouse,.mouse *{cursor:default}
+#page{position:absolute;left:0;right:0;top:0;transition:transform .28s cubic-bezier(.2,.8,.2,1);will-change:transform}
+#hero{position:relative;height:34vw;background:linear-gradient(120deg,#3a1614,#120c0d 70%)}
+#hero img{position:absolute;right:0;top:0;width:66vw;height:100%;object-fit:cover}
+#hero:after{content:"";position:absolute;inset:0 0 -1px;background:linear-gradient(90deg,var(--bg) 34%,#120c0d99 52%,transparent 80%),linear-gradient(0deg,var(--bg) 1%,transparent 45%)}
+#say{position:absolute;z-index:1;left:4.5vw;bottom:3.2vw;width:44vw}
+#say b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:4.2vw;line-height:1.08;font-weight:600}
+#say span{display:block;font-size:1.6vw;color:var(--soft);margin:.9vw 0 1.6vw}
+#clock{position:absolute;z-index:1;right:4.5vw;top:2.4vw;font-size:2vw;font-weight:500;text-shadow:0 0 1vw #000}
+.key{display:inline-flex;align-items:center;gap:.8vw;height:4.4vw;padding:0 2.4vw 0 1.7vw;border-radius:9vw;background:#ffffff2b;font-size:1.7vw;font-weight:600;transition:transform .16s}
+.key svg{width:2vw;height:2vw}
+.row{padding:0 4.5vw 2.4vw}
+.row h2{margin-bottom:1vw;font-size:1.7vw;font-weight:500;color:var(--soft)}
+.line{display:flex;gap:1.5vw;width:max-content;transition:transform .28s cubic-bezier(.2,.8,.2,1)}
+.card{flex:none;border-radius:1.2vw;transition:transform .16s}
+.film{width:20.4vw}
+.pic{position:relative;height:11.5vw;border-radius:1.2vw;overflow:hidden;background:#3a2628;display:grid;place-items:center;font-size:4vw;font-weight:600;color:#ffffff40}
+.pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.pic u{position:absolute;left:0;bottom:0;height:.45vw;background:var(--red)}
+.film i{display:block;font-style:normal;font-size:1.35vw;font-weight:500;margin-top:.7vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.film small{display:block;font-size:1.15vw;color:var(--soft);height:1.5vw}
+.app{width:16.7vw;height:9.4vw;display:grid;place-items:center;font-size:2vw;font-weight:600}
+.sel{transform:scale(1.06)}
+.film.sel .pic,.app.sel,.key.sel{box-shadow:0 0 0 .32vw var(--bg),0 0 0 .7vw var(--ink)}
+.key.sel{background:var(--red);color:#1b0c0a}
+#wait{position:fixed;inset:0;z-index:5;background:var(--bg);display:none;place-items:center;align-content:center;gap:1.4vw;font-size:3vw;font-weight:600;text-align:center;padding:0 10vw}
+#wait small{font-size:1.7vw;font-weight:400;color:var(--soft)}
+#wait.on{display:grid}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<div id="page"><div id="hero"><div id="clock"></div><div id="say"><b></b><span></span><div class="key" id="go"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5l11 7-11 7z"/></svg><em style="font-style:normal"></em></div></div></div><div id="rows"></div></div>
+<div id="wait"><b></b><small></small></div>
+<script>
+{
+const $=i=>document.getElementById(i),pc=window.chrome.webview,tell=m=>pc.postMessage(m);
+let services=[],films=[],begun=[],rows=[],r=0,c={},hero=null,waiting=0,moved=false;
+const mins=ms=>{const m=Math.max(1,Math.round(ms/60000));return m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+m%60+' min':'')};
+const clock=ms=>{const s=Math.floor(ms/1000),h=Math.floor(s/3600),p=n=>String(n).padStart(2,'0');return (h?h+':'+p(Math.floor(s/60)%60):Math.floor(s/60))+':'+p(s%60)};
+const about=f=>f.at>0?(f.dur>0?mins(f.dur-f.at)+' left':'Seen up to '+clock(f.at)):[f.year,f.tag].filter(Boolean).join(' · ');
+const el=(t,cl,s)=>{const e=document.createElement(t);if(cl)e.className=cl;if(s!==undefined)e.textContent=s;return e};
+/* A film's picture; one that is not made yet is asked for and comes later. */
+const asked=new Set();
+function picture(f){const i=el('img');i.dataset.id=f.id;i.loading='lazy';i.decoding='async';i.alt='';i.onerror=()=>{i.style.visibility='hidden';if(!asked.has(f.id)){asked.add(f.id);tell({t:'pic',id:f.id})}};i.onload=()=>i.style.visibility='';i.src='p/'+f.id+'.jpg';return i}
+function film(f){const e=el('div','card film'),p=el('div','pic',f.title.slice(0,1));p.append(picture(f));if(f.at>0&&f.dur>0){const u=el('u');u.style.width=Math.min(100,f.at/f.dur*100)+'%';p.append(u)}e.append(p,el('i','',f.title),el('small','',about(f)));e.go=()=>play(f);return e}
+function play(f){wait('Starting '+f.title,'');tell({t:'film',id:f.id,at:f.at||0})}
+function wait(s,small){clearTimeout(waiting);$('wait').firstChild.textContent=s;$('wait').lastChild.textContent=small;$('wait').classList.toggle('on',!!s)}
+function build(){
+ begun=films.filter(f=>f.at>0&&!f.part).sort((a,b)=>a.last-b.last);
+ const whole=films.filter(f=>!f.part),old=rows[r]&&rows[r].name,at=rows[r]&&rows[r].cards&&rows[r].cards[c[old]||0];
+ const keep=at&&at.dataset.k;
+ hero=begun[0]||whole[0]||null;
+ const h=$('hero');h.querySelector('img')?.remove();if(hero)h.prepend(picture(hero));
+ const say=$('say');say.children[0].textContent=hero?hero.title:'Good to see you';say.children[1].textContent=hero?about(hero):'Pick something to watch';
+ $('go').style.display=hero?'':'none';$('go').lastChild.textContent=hero&&hero.at>0?'Continue':'Play';
+ const list=[];
+ if(begun.length)list.push(['Continue watching',begun.map(film)]);
+ const s=services.map((v,n)=>{const e=el('div','card app',v.name);e.style.background=v.color;e.go=()=>{wait('Opening '+v.name,'');tell({t:'site',n})};return e});
+ if(whole.length>4){const a=el('div','card app','All films');a.style.background='#4a3a3d';a.go=()=>{r=rows.length-1;show()};s.push(a)}
+ list.push(['Watch online',s]);
+ if(whole.length)list.push(['Your films',whole.slice().sort((a,b)=>a.title.localeCompare(b.title)).map(film)]);
+ const box=document.createDocumentFragment();
+ rows=hero?[{name:'top',cards:[$('go')]}]:[];$('go').go=()=>hero&&play(hero);
+ for(const [name,cards] of list){const d=el('div','row'),l=el('div','line');cards.forEach((e,i)=>{e.dataset.k=name+e.textContent;e.onclick=()=>{r=rows.findIndex(x=>x.name===name);c[name]=i;show();e.go()};l.append(e)});d.append(el('h2','',name),l);box.append(d);rows.push({name,cards,box:d,line:l})}
+ $('rows').replaceChildren(box);
+ const same=rows.findIndex(x=>x.name===old);r=same<0||!moved?0:same;
+ if(keep){const i=rows[r].cards.findIndex(e=>e.dataset.k===keep);if(i>=0)c[rows[r].name]=i}
+ show();
+}
+function show(){
+ if(!rows.length)return;
+ const row=rows[r],n=row.cards.length;c[row.name]=Math.min(c[row.name]||0,n-1);
+ document.querySelector('.sel')?.classList.remove('sel');
+ const e=row.cards[c[row.name]];e.classList.add('sel');
+ const vw=innerWidth/100,high=innerHeight;let y=0;
+ if(row.box){
+  const end=$('page').offsetHeight;
+  y=Math.max(0,Math.min(row.box.offsetTop+$('rows').offsetTop-(high-row.box.offsetHeight)/2,end-high));
+  const left=e.offsetLeft-row.line.offsetLeft,right=left+e.offsetWidth,room=innerWidth-9*vw,all=row.line.scrollWidth;
+  let x=row.x||0;if(right+3*vw>x+room)x=right+3*vw-room;if(left-3*vw<x)x=left-3*vw;
+  row.x=Math.max(0,Math.min(x,all-room));row.line.style.transform=`translateX(${-row.x}px)`;
+ }
+ $('page').style.transform=`translateY(${-y}px)`;
+}
+function key(k){
+ if($('wait').classList.contains('on')&&k!=='back')return;
+ document.documentElement.classList.remove('mouse');
+ if(!rows.length)return;
+ moved=true;
+ const row=rows[r],i=c[row.name]||0;
+ if(k==='up')r=Math.max(0,r-1);
+ else if(k==='down')r=Math.min(rows.length-1,r+1);
+ else if(k==='left')c[row.name]=Math.max(0,i-1);
+ else if(k==='right')c[row.name]=Math.min(row.cards.length-1,i+1);
+ else if(k==='ok')return row.cards[i].go();
+ else if(k==='play')return hero&&play(hero);
+ else if(k==='back'||k==='top')r=0;
+ show();
+}
+$('go').onclick=()=>{r=0;show();$('go').go()};
+pc.addEventListener('message',e=>{const m=e.data;
+ if(m.t==='key')key(m.k);
+ else if(m.t==='services'){services=m.list;build()}
+ else if(m.t==='films'){films=m.list||[];wait('');build()}
+ else if(m.t==='pic')document.querySelectorAll('img').forEach(i=>{if(i.dataset.id===m.id&&m.ok)i.src='p/'+m.id+'.jpg?'+Date.now()});
+});
+/* Shown again after a film or a service: nothing is starting any more. */
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)wait('')});
+addEventListener('keydown',e=>{const k={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Enter:'ok',' ':'play',Backspace:'back'}[e.key];if(k){e.preventDefault();key(k)}else if(e.key==='Escape')tell({t:'close'})});
+addEventListener('mousemove',e=>{if(e.movementX||e.movementY)document.documentElement.classList.add('mouse')});
+addEventListener('wheel',e=>key(e.deltaY>0?'down':'up'),{passive:true});
+addEventListener('resize',show);
+const now=()=>$('clock').textContent=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});now();setInterval(now,5000);
+document.fonts.ready.then(show);
+tell({t:'ready'});
+}
+</script></body></html>

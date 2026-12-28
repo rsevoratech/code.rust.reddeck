@@ -47,7 +47,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Holds what the PC said last, and shows pairing, connecting or one of the two screens. */
+/** Holds what the PC said last, and shows pairing, connecting or one of the screens. */
 public final class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService disk = Executors.newSingleThreadExecutor();
@@ -63,6 +63,7 @@ public final class MainActivity extends Activity {
     private DeskScreen desk;
     private TilesScreen tiles;
     private RemoteScreen remote;
+    private TvScreen tv;
     private LinearLayout nav;
     private View foot;
     private final ImageView[] tabs = new ImageView[SCREENS];
@@ -78,8 +79,8 @@ public final class MainActivity extends Activity {
     /** The room the floating bar takes: from below when upright, from the left when sideways. */
     static final int UNDER = 100, SIDE = 92;
     /** Reached from the shortcuts and from what plays, so it has no button of its own along the edge. */
-    static final int REMOTE = 4;
-    private int screen = TILES, remoteFrom = TILES;
+    static final int REMOTE = 4, TV = 5;
+    private int screen = TILES, remoteFrom = TILES, tvFrom = TILES;
 
     private List<JSONObject> players = new ArrayList<>();
     private final Map<String, Bitmap> covers = new HashMap<>(), icons = new HashMap<>();
@@ -105,7 +106,7 @@ public final class MainActivity extends Activity {
     /** While a finger is down nothing is moved under it; what comes from the PC waits until it is up. */
     private boolean touching, waits;
     /** What the PC said last about films and apps; shown again after the phone is turned. */
-    private JSONObject lastFilms, lastDesk;
+    private JSONObject lastFilms, lastDesk, lastTv;
     /** The film that was left in the middle, or null. */
     private JSONObject begun;
     private String chosen;
@@ -327,6 +328,14 @@ public final class MainActivity extends Activity {
                 if (b != null) pictures.put(id, b);
                 if (films != null) films.refresh();
                 break;
+            case "tv":
+                lastTv = m;
+                tiles.refresh();
+                if (!m.optBoolean("on")) {
+                    if (screen == REMOTE && remoteFrom == TV) remoteFrom = tvFrom;
+                    if (screen == TV) leaveTv();
+                }
+                break;
             case "films":
                 lastFilms = m;
                 begun = new Shelves(m.optJSONArray("list")).last();
@@ -445,6 +454,26 @@ public final class MainActivity extends Activity {
             if (link != null) link.desk(desk.tag()); // it may have been switched on just now
             toast("First switch it on in Red Deck on the PC", R.drawable.ic_warn);
         }
+    }
+
+    /** Whether TV mode fills the monitor; null from a PC that does not know of it. */
+    Boolean hasTv() {
+        return lastTv == null ? null : (Boolean) lastTv.optBoolean("on");
+    }
+
+    void tv() {
+        if (link == null) return;
+        if (!lastTv.optBoolean("on")) link.tv("open");
+        go(TV);
+    }
+
+    void tv(String key) {
+        if (link != null) link.tv(key);
+    }
+
+    /** Only the phone leaves it; the TV stays as it is. */
+    void leaveTv() {
+        go(tvFrom);
     }
 
     void leaveRemote() {
@@ -672,6 +701,10 @@ public final class MainActivity extends Activity {
     public boolean onKeyDown(int key, KeyEvent e) {
         JSONObject p = current();
         boolean up = key == KeyEvent.KEYCODE_VOLUME_UP, down = key == KeyEvent.KEYCODE_VOLUME_DOWN;
+        if (connected && (up || down) && (screen == TV || screen == REMOTE && remoteFrom == TV)) {
+            link.tv(up ? "louder" : "quieter");
+            return true;
+        }
         if (!connected || p == null || p.isNull("vol") || !(up || down)) return super.onKeyDown(key, e);
         volume(Math.max(0, Math.min(p.optInt("most", 100), p.optInt("vol") + (up ? 5 : -5))));
         refresh();
@@ -690,9 +723,10 @@ public final class MainActivity extends Activity {
         tiles = new TilesScreen(this, ui, wide);
         if (remote != null) remote.shown(false);
         remote = new RemoteScreen(this, ui, wide);
+        tv = new TvScreen(this, ui, wide);
         FrameLayout stage = new FrameLayout(this);
         stage.setClipChildren(false);
-        for (int i = 0; i <= REMOTE; i++) stage.addView(view(i), Ui.fill());
+        for (int i = 0; i <= TV; i++) stage.addView(view(i), Ui.fill());
 
         // The pages go dark before they get to the bar.
         foot = new View(this);
@@ -756,12 +790,14 @@ public final class MainActivity extends Activity {
         int from = screen;
         screen = to;
         if (to == REMOTE && from != REMOTE) remoteFrom = from;
+        if (to == TV && from < REMOTE) tvFrom = from;
         // A phone that is waved about must not turn its screen.
         if (to != DESK) forget();
         if (to == REMOTE || from == REMOTE) setRequestedOrientation(to == REMOTE ? ActivityInfo.SCREEN_ORIENTATION_LOCKED : ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
         refresh();
         for (int i = 0; i < SCREENS; i++) {
-            boolean on = i == (to == REMOTE ? remoteFrom : to);
+            int under = to == REMOTE ? remoteFrom : to;
+            boolean on = i == (under == TV ? tvFrom : under);
             Ui.color(tabs[i], on ? Ui.INK : 0);
             tabs[i].setImageTintList(ColorStateList.valueOf(on ? Ui.ON_LIGHT : Ui.SOFT));
             tabs[i].setSelected(on);
@@ -779,7 +815,7 @@ public final class MainActivity extends Activity {
     }
 
     private View view(int which) {
-        return which == REMOTE ? remote.view : which == TILES ? tiles.view : which == FILMS ? films.view : which == DESK ? desk.view : playing.view;
+        return which == TV ? tv.view : which == REMOTE ? remote.view : which == TILES ? tiles.view : which == FILMS ? films.view : which == DESK ? desk.view : playing.view;
     }
 
     /** Shows everything as the PC said it last. */
@@ -792,10 +828,11 @@ public final class MainActivity extends Activity {
         follow();
         JSONObject p = current();
         Ui.show(waiting, !connected);
-        Ui.show(nav, connected && screen != REMOTE);
-        Ui.show(foot, connected && screen != REMOTE && !wide);
-        for (int i = 0; i <= REMOTE; i++) Ui.show(view(i), connected && screen == i);
+        Ui.show(nav, connected && screen < REMOTE);
+        Ui.show(foot, connected && screen < REMOTE && !wide);
+        for (int i = 0; i <= TV; i++) Ui.show(view(i), connected && screen == i);
         remote.shown(connected && screen == REMOTE);
+        tv.set(lastTv);
         remote.playing(p == null ? null : (Boolean) p.optBoolean("on"));
         // Only a cover colours its page; a film's picture is large enough.
         backdrop.set(connected && screen == PLAYING && p != null && !PlayingScreen.fills(p, art(p)) ? art(p) : null);
@@ -882,6 +919,9 @@ public final class MainActivity extends Activity {
         tiles = null;
         if (remote != null) remote.shown(false);
         remote = null;
+        tv = null;
+        lastTv = null;
+        if (screen == TV) screen = TILES;
         films = null;
         players = new ArrayList<>();
         backdrop.set(null);
@@ -1059,6 +1099,7 @@ public final class MainActivity extends Activity {
         else if (playing == null || !connected) super.onBackPressed();
         else if (now - ui.draggedAt < 700) return; // a drag from the edge of the screen, which some phones take for Back
         else if (screen == REMOTE) leaveRemote();
+        else if (screen == TV) leaveTv();
         else if (screen != TILES) go(TILES);
         else if (now - backAt < 2500) super.onBackPressed();
         else {

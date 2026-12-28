@@ -30,6 +30,7 @@ try {
     Check 'an update does not turn starting with Windows on again' (-not (Value $run 'Red Deck'))
     Check 'nothing half done is left' (-not (Test-Path "$tmp\local\Programs\Red Deck\RedDeck.new"))
 
+    New-Item -ItemType Directory "$tmp\local\Red Deck\tv\EBWebView" -Force | Out-Null; 'sign-in' | Out-File "$tmp\local\Red Deck\tv\EBWebView\x"
     New-Item -ItemType Directory "$tmp\local\Red Deck signing" | Out-Null; 'key' | Out-File "$tmp\local\Red Deck signing\key"
     Deck $there '--uninstall'
     Check 'removing closes it' (Until 8000 { @(Running).Count -eq 0 })

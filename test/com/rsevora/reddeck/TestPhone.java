@@ -24,6 +24,7 @@ public final class TestPhone {
         final LinkedBlockingQueue<Object> in = new LinkedBlockingQueue<>();
         final Link link;
         JSONObject last;
+        String tv;
         int art, icons;
 
         Phone(Link.Pc pc) {
@@ -32,7 +33,10 @@ public final class TestPhone {
         }
 
         public void connected(Link.Pc pc) { in.add("in"); }
-        public void message(JSONObject m) { in.add(m); }
+        public void message(JSONObject m) {
+            if (m.optString("t").equals("tv")) tv = m.toString();
+            in.add(m);
+        }
         public void lost() { in.add("lost"); }
         public void refused(String why) { in.add("no " + why); }
 

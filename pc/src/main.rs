@@ -13,6 +13,7 @@ mod still;
 mod store;
 mod system;
 mod tiles;
+mod tv;
 mod ui;
 mod util;
 mod vlc;
@@ -104,6 +105,7 @@ fn main() {
         films: films_tx,
         desk: desk_tx,
         hand,
+        tv: tv::Tv::default(),
         dir: dir.clone(),
         playing: AtomicBool::new(false),
         shelf: Mutex::new(vec![]),

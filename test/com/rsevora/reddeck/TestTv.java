@@ -1,0 +1,198 @@
+package com.rsevora.reddeck;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.util.List;
+import java.util.function.Predicate;
+import org.json.JSONObject;
+
+/** TV mode, used with the keys of the phone's remote. */
+public final class TestTv {
+    static TestPhone.Phone p;
+    static Path dir, log;
+    static int read;
+
+    static JSONObject tv(int ms, Predicate<JSONObject> want) throws InterruptedException {
+        long end = System.currentTimeMillis() + ms;
+        while (System.currentTimeMillis() < end) {
+            JSONObject m = p.wait("tv", (int) Math.max(1, end - System.currentTimeMillis()));
+            if (m != null && want.test(m)) return m;
+        }
+        return null;
+    }
+
+    static boolean at(int ms, String where) throws InterruptedException {
+        return tv(ms, m -> m.getBoolean("on") && m.getString("at").equals(where)) != null;
+    }
+
+    /** Waits for a line written after the last one waited for; milliseconds, or -1. */
+    static long says(String s, int ms) throws Exception {
+        long from = System.currentTimeMillis();
+        do {
+            List<String> all = Files.exists(log) ? Files.readAllLines(log) : List.of();
+            for (int i = read; i < all.size(); i++) {
+                if (all.get(i).startsWith(s)) {
+                    read = i + 1;
+                    return System.currentTimeMillis() - from;
+                }
+            }
+            Thread.sleep(20);
+        } while (System.currentTimeMillis() - from < ms);
+        return -1;
+    }
+
+    static void keys(String... all) throws InterruptedException {
+        for (String k : all) {
+            p.link.tv(k);
+            Thread.sleep(330);
+        }
+    }
+
+    /** Moves, presses OK and looks whether that was the one, clicked in its middle by a real click. */
+    static void picks(String id, String... way) throws Exception {
+        keys(way);
+        Thread.sleep(450); // the page may still be scrolling
+        p.link.tv("ok");
+        boolean ok = says("page clicked " + id + " real off 0", 4000) >= 0 || says("page clicked " + id + " real off 1", 100) >= 0;
+        TestPhone.check(String.join(" ", way) + " OK chooses " + id, ok);
+        if (!ok) System.out.println("      last: " + Files.readAllLines(log).subList(Math.max(0, Files.readAllLines(log).size() - 3), Files.readAllLines(log).size()));
+    }
+
+    static void keep(String name) throws Exception {
+        if (dir.resolve("shots").toFile().isDirectory()) {
+            Thread.sleep(1700);
+            Files.copy(dir.resolve("shot.png"), dir.resolve("shots").resolve("tv-" + name + ".png"), StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    public static void main(String[] a) {
+        try {
+            dir = Paths.get(a[0]);
+            log = dir.resolve("tv.txt");
+            all();
+        } catch (Throwable e) {
+            e.printStackTrace(System.out);
+            System.exit(99);
+        }
+        System.out.println(TestPhone.bad == 0 ? "ALL GOOD" : TestPhone.bad + " WRONG");
+        System.exit(TestPhone.bad);
+    }
+
+    private static void all() throws Exception {
+        p = new TestPhone.Phone(Link.Pc.fromQr(new String(Files.readAllBytes(dir.resolve("qr.txt")), "UTF-8")));
+        TestPhone.check("the phone is told that TV mode is closed", tv(8000, m -> !m.getBoolean("on")) != null);
+        for (String k : new String[] {"ok", "home", "https://example.com", "down"}) p.link.tv(k);
+        TestPhone.check("no key but the first starts it", tv(1500, m -> m.getBoolean("on")) == null && !Files.exists(log));
+
+        p.link.tv("open");
+        TestPhone.check("it opens at home", at(5000, "home"));
+        long t = says("home", 20000);
+        TestPhone.check("the home page is there (" + t + " ms)", t >= 0);
+        Thread.sleep(1500);
+        keep("home");
+        keys("down", "right", "right");
+        keep("row");
+        p.link.tv("ok");
+        JSONObject m = tv(4000, x -> x.optString("at").equals("site"));
+        TestPhone.check("the third service opens", m != null && m.getString("name").equals("Netflix"));
+        t = says("page Test service", 15000);
+        TestPhone.check("its page is there (" + t + " ms)", t >= 0);
+
+        picks("a1", "right");
+        picks("a2", "right");
+        keep("site");
+        picks("b2", "down");
+        picks("c3", "down", "right");
+        picks("c8", "right", "right", "right", "right", "right");
+        picks("a4", "up", "up", "right", "right", "right", "right", "right", "right");
+        picks("d4", "down", "down", "down", "down", "down");
+        keep("far");
+
+        p.link.tv("home");
+        TestPhone.check("Home leaves the service", at(3000, "home"));
+        Thread.sleep(500);
+        keys("ok");
+        TestPhone.check("the same one opens again", at(4000, "site") && says("page Test service", 15000) >= 0);
+        picks("home", "right", "up", "left", "left", "left");
+        keys("right", "ok");
+        TestPhone.check("a link for a new window stays in this one", says("page Page two", 6000) >= 0);
+        picks("far", "right", "down", "right"); // from a menu along the side into the page
+        keys("back");
+        TestPhone.check("Back goes a page back", says("page ", 6000) >= 0 && at(1500, "home") == false);
+        Thread.sleep(800);
+        keys("right", "up", "left", "left", "left", "right", "right", "right", "ok");
+        Thread.sleep(600);
+        keep("question");
+        picks("no", "right", "right");
+        keys("back");
+        TestPhone.check("Back closes a question of the page", says("page dialog closed", 5000) >= 0);
+        keys("left", "ok");
+        TestPhone.check("a film of the service opens", says("page A film", 6000) >= 0);
+        TestPhone.check("the phone sees it play", tv(5000, x -> x.optBoolean("play")) != null);
+        keys("right");
+        TestPhone.check("right skips in the film", says("page got ArrowRight", 4000) >= 0);
+        keys("ok");
+        TestPhone.check("OK is the film's own pause", says("page got Space", 4000) >= 0);
+        keys("play");
+        TestPhone.check("the play key pauses", tv(4000, x -> x.optString("at").equals("site") && !x.optBoolean("play")) != null);
+        keys("up");
+        Thread.sleep(600);
+        keep("film");
+        long taps = Files.readAllLines(log).stream().filter(s -> s.startsWith("tap")).count();
+        keys("right", "ok");
+        Thread.sleep(500);
+        TestPhone.check("up brings the film's buttons, which can be chosen", Files.readAllLines(log).stream().filter(s -> s.startsWith("tap")).count() == taps + 1);
+        keys("back", "back");
+        TestPhone.check("Back leaves the film", says("page Test service", 6000) >= 0 || says("page ", 100) >= 0);
+        keys("back");
+        Thread.sleep(500);
+        keys("home");
+        TestPhone.check("and then the service", at(5000, "home"));
+
+        keys("down", "down", "ok");
+        m = tv(4000, x -> x.optString("at").equals("film"));
+        TestPhone.check("a film of one's own opens", m != null && m.getBoolean("play") && m.getString("name").startsWith("Test"));
+        t = p.until("vlc", 8000, x -> x.getBoolean("on") && !x.optString("film").isEmpty());
+        TestPhone.check("VLC plays it (" + t + " ms)", t >= 0);
+        long pos = p.player("vlc").getLong("pos");
+        Thread.sleep(700);
+        p.link.tv("right");
+        TestPhone.check("right skips ten seconds", p.until("vlc", 4000, x -> x.getLong("pos") > pos + 8000) >= 0);
+        p.link.tv("ok");
+        TestPhone.check("OK pauses", tv(4000, x -> x.optString("at").equals("film") && !x.getBoolean("play")) != null);
+        p.link.tv("play");
+        TestPhone.check("play goes on", tv(4000, x -> x.optString("at").equals("film") && x.getBoolean("play")) != null);
+        p.link.tv("back");
+        boolean home = at(4000, "home"), over = false;
+        for (int i = 0; i < 25 && !over; i++) {
+            p.wait("none", 200); // takes in what the PC says meanwhile
+            over = p.player("vlc") == null || !p.player("vlc").getBoolean("on");
+        }
+        TestPhone.check("Back ends the film", home && over);
+        if (!home || !over) System.out.println("      home " + home + ", VLC " + p.player("vlc"));
+        p.link.tv("ok"); // the same film, left again at once
+        Thread.sleep(150);
+        p.link.tv("back");
+        boolean stays = false;
+        for (int i = 0; i < 25; i++) {
+            p.wait("none", 200);
+            stays = p.player("vlc") == null || !p.player("vlc").getBoolean("on");
+        }
+        TestPhone.check("a film left while it starts does not come up later", stays && new JSONObject(p.tv).getString("at").equals("home"));
+        keys("louder", "quieter");
+        List<String> hand = Files.readAllLines(dir.resolve("hand.txt"));
+        TestPhone.check("louder and quieter", hand.contains("Louder") && hand.contains("Quieter"));
+        Thread.sleep(500);
+        keep("again");
+
+        p.link.tv("close");
+        TestPhone.check("it closes", tv(4000, x -> !x.getBoolean("on")) != null && says("closed", 2000) >= 0);
+        Thread.sleep(800);
+        p.link.tv("open");
+        TestPhone.check("and opens again (" + (t = says("home", 15000)) + " ms)", t >= 0);
+        p.link.tv("close");
+        TestPhone.check("and closes again", tv(4000, x -> !x.getBoolean("on")) != null);
+    }
+}
