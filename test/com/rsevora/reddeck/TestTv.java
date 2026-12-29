@@ -60,6 +60,10 @@ public final class TestTv {
         if (!ok) System.out.println("      last: " + Files.readAllLines(log).subList(Math.max(0, Files.readAllLines(log).size() - 3), Files.readAllLines(log).size()));
     }
 
+    static String last() throws Exception {
+        return Files.readAllLines(log).get(read - 1);
+    }
+
     static void keep(String name) throws Exception {
         if (dir.resolve("shots").toFile().isDirectory()) {
             Thread.sleep(1700);
@@ -161,8 +165,39 @@ public final class TestTv {
         TestPhone.check("up brings the film's buttons, which can be chosen", Files.readAllLines(log).stream().filter(s -> s.startsWith("tap")).count() == taps + 1);
         keys("back", "back");
         TestPhone.check("Back leaves the film", says("page Test service", 6000) >= 0 || says("page ", 100) >= 0);
-        keys("back");
+        Thread.sleep(800);
+        keys("right", "up", "left", "left", "left", "left", "right", "right", "right", "right", "ok");
+        TestPhone.check("a page with cards that are no links", says("page Cards", 6000) >= 0);
+        Thread.sleep(600);
+        picks("k1", "right"); // past the menus nobody sees
+        keep("cards");
+        picks("watch", "right"); // in the window that says nowhere that it is one
+        keys("down", "down");
         Thread.sleep(500);
+        long taps2 = Files.readAllLines(log).stream().filter(s -> s.startsWith("tap") || s.contains(" false ")).count();
+        p.link.tv("ok");
+        Thread.sleep(700);
+        TestPhone.check("what is scrolled away is not pressed", Files.readAllLines(log).stream().filter(s -> s.startsWith("tap") || s.contains(" false ")).count() == taps2);
+        p.link.tv("ok");
+        Thread.sleep(500);
+        TestPhone.check("but shown again first", Files.readAllLines(log).stream().filter(s -> s.startsWith("tap")).count() == taps2 + 1);
+        keys("back");
+        TestPhone.check("Back closes that window by its own button", says("page window closed", 4000) >= 0);
+        picks("k2", "right");
+        keys("back");
+        TestPhone.check("and again", says("page window closed", 4000) >= 0);
+        picks("k6", "right", "right", "right", "right"); // the row has to move on for it
+        keep("moved");
+        keys("back");
+        says("page window closed", 4000);
+        keys("down");
+        Thread.sleep(400);
+        p.link.tv("ok");
+        TestPhone.check("down goes to a picture, not to its title", says("page clicked p", 4000) >= 0 && !last().contains("-"));
+        keys("down");
+        Thread.sleep(400);
+        p.link.tv("ok");
+        TestPhone.check("and on to the next picture, past the small button", says("page clicked q", 4000) >= 0 && !last().contains("-"));
         keys("home");
         TestPhone.check("and then the service", at(5000, "home"));
 

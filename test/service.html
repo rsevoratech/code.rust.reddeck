@@ -11,12 +11,25 @@ if(film){
  document.querySelector('video').srcObject=c.captureStream(10);
  let t;addEventListener('mousemove',()=>{bar.classList.add('on');clearTimeout(t);t=setTimeout(()=>bar.classList.remove('on'),4000)});
  addEventListener('keydown',e=>{if(e.isTrusted)say('got '+e.code)});say('A film');
+}else if(location.search==='?cards'){
+ // As the services make them: cards that only a mouse turns into something to click, menus nobody sees, a row that moves by
+ // its button, a picture and a title with the same link, and a window that says nowhere that it is one.
+ const pic=c=>'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="260" height="150"><rect width="260" height="150" fill="'+c+'"/></svg>');
+ const pair=n=>'<div style="display:flex;gap:16px;padding:20px 40px">'+[1,2,3].map(i=>`<div><a href="#${n}${i}" id="${n}${i}" tabindex="-1" aria-hidden="true" style="display:block;width:260px;height:150px"><img src="${pic('#35b')}"></a><a href="#${n}${i}" id="${n}${i}-title">Title ${n}${i}</a><button style="width:36px;height:36px;margin-left:120px" id="${n}${i}-more">:</button></div>`).join('')+'</div>';
+ document.body.innerHTML='<div style="position:fixed;left:0;top:0;opacity:0">'+[...Array(70)].map((_,i)=>`<a href="#hidden${i}" style="display:inline-block;width:100px;height:40px">Hidden</a>`).join('')+'</div><div style="height:120px"></div>'
+  +'<div style="position:relative;overflow:hidden"><div id="row" style="display:flex;gap:16px;padding:20px 40px;transition:transform .3s">'+[...Array(12)].map((_,i)=>`<div class="k" id="k${i+1}" style="flex:none;width:260px;height:150px"><div><img src="${pic('#b53')}" style="display:block"></div></div>`).join('')+'</div><button class="row-next" style="position:absolute;right:0;top:0;width:80px;height:190px;opacity:.5"></button></div>'+pair('p')+pair('q');
+ let x=0;document.querySelector('.row-next').onclick=()=>{x-=3*276;row.style.transform='translateX('+x+'px)'};
+ for(const k of document.querySelectorAll('.k'))k.onmouseenter=()=>{k.innerHTML='<div style="cursor:pointer;width:260px;height:150px;background:#fb3"></div>';k.firstChild.onclick=e=>{e.stopPropagation();const r=k.getBoundingClientRect();
+  say('clicked '+k.id+(e.isTrusted?' real':' false')+' off '+Math.round(Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2)));
+  const w=document.createElement('div');w.style.cssText='position:fixed;inset:0;background:#000c';w.innerHTML='<div role="button" style="position:fixed;inset:0;overflow:auto"><div style="margin:100px 400px;height:1200px;background:#223"><button class="close" id="shut">x</button><br><button id="watch" style="margin:200px 60px;width:200px;height:60px">Watch</button></div></div>';
+  document.body.append(w);w.querySelector('.close').onclick=e=>{e.stopPropagation();w.remove();say('window closed')}}};
+ say('Cards');
 }else if(location.search){document.body.innerHTML='<nav><a href="#x" id="only">Only link</a></nav><a href="#m" id="menu" style="position:absolute;left:20px;top:300px;width:60px;height:50px;background:#345"></a><a href="#f" id="far" style="position:absolute;left:300px;top:420px;width:200px;height:120px;background:#3b5"></a>';say('Page '+location.search.slice(1))}
 else{
  const pic='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="260" height="150"><rect width="260" height="150" fill="#3b5"/></svg>');
  const line=(n,k,cl='')=>'<div class="line '+cl+'">'+[...Array(k)].map((_,i)=>`<a href="#${n}${i+1}" id="${n}${i+1}"><img src="${pic}" alt="${n}${i+1}"></a>`).join('')+'</div>';
- document.body.innerHTML='<nav><a href="#home" id="home">Home</a><a href="?two" target="_blank" id="two">Two</a><a href="?film" id="film-link">Film</a><button id="ask">Ask</button></nav>'+line('a',4)+line('b',9)+line('c',12,'far')+'<div class="high"></div>'+line('d',4)+'<dialog><button id="yes">Yes</button> <button id="no">No</button></dialog>';
+ document.body.innerHTML='<nav><a href="#home" id="home">Home</a><a href="?two" target="_blank" id="two">Two</a><a href="?film" id="film-link">Film</a><button id="ask">Ask</button><a href="?cards" id="cards-link">Cards</a></nav>'+line('a',4)+line('b',9)+line('c',12,'far')+'<div class="high"></div>'+line('d',4)+'<dialog><button id="yes">Yes</button> <button id="no">No</button></dialog>';
  const d=document.querySelector('dialog');ask.onclick=()=>d.showModal();d.addEventListener('close',()=>say('dialog closed'));
  }
-if(!film)addEventListener('click',e=>{const t=e.target.closest('a,button');if(!t||t.id==='two'||t.id==='film-link')return;e.preventDefault();const r=t.getBoundingClientRect(),off=Math.round(Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2));say('clicked '+t.id+(e.isTrusted?' real':' false')+' off '+off);if(t.id==='yes')document.querySelector('dialog').close()});
+if(!film)addEventListener('click',e=>{const t=e.target.closest('a,button');if(!t||t.id==='two'||t.id==='film-link'||t.id==='cards-link')return;e.preventDefault();const r=t.getBoundingClientRect(),off=Math.round(Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2));say('clicked '+t.id+(e.isTrusted?' real':' false')+' off '+off);if(t.id==='yes')document.querySelector('dialog').close()});
 </script></body></html>
