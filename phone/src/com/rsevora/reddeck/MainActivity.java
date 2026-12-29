@@ -132,6 +132,7 @@ public final class MainActivity extends Activity {
         public void run() {
             if (screen == PLAYING && playing != null) playing.tick(current());
             if (screen == TILES && tiles != null) tiles.tick(current());
+            if (screen == TV && tv != null) tv.tick();
             if (screen == DESK && desk != null) desk.look();
             if ((screen == DESK || screen == TILES) && link != null && ++looked % (screen == DESK ? 5 : 10) == 0) link.desk(desk.tag());
             main.postDelayed(this, 500);
@@ -177,6 +178,7 @@ public final class MainActivity extends Activity {
         if (remote != null) remote.shown(false);
         unregisterReceiver(power);
         disconnect();
+        awake(false);
         main.removeCallbacks(tick);
         if (scan != null) showStart(null);
     }
@@ -448,11 +450,48 @@ public final class MainActivity extends Activity {
     }
 
     void remote() {
-        Boolean on = hasRemote();
-        if (on != null && on) go(REMOTE);
-        else {
-            if (link != null) link.desk(desk.tag()); // it may have been switched on just now
-            toast("First switch it on in Red Deck on the PC", R.drawable.ic_warn);
+        if (mayPoint()) go(REMOTE);
+    }
+
+    /** Whether the pointer can be moved; says what to do if not. */
+    boolean mayPoint() {
+        if (Boolean.TRUE.equals(hasRemote())) return true;
+        if (link != null) link.desk(desk.tag()); // it may have been switched on just now
+        toast("First switch it on in Red Deck on the PC", R.drawable.ic_warn);
+        return false;
+    }
+
+    /** What the PC's list says of a film, or null. */
+    JSONObject film(String id) {
+        JSONArray a = lastFilms == null ? null : lastFilms.optJSONArray("list");
+        for (int i = 0; a != null && i < a.length(); i++) if (a.optJSONObject(i).optString("id").equals(id)) return a.optJSONObject(i);
+        return null;
+    }
+
+    /** The player that has this film open, or null. */
+    JSONObject playing(String film) {
+        for (JSONObject p : players) if (p.optString("film").equals(film)) return p;
+        return null;
+    }
+
+    private android.net.wifi.WifiManager.WifiLock[] locks;
+
+    /** While the phone is a remote its Wi-Fi does not rest between two presses. */
+    private void awake(boolean on) {
+        if (on == (locks != null)) return;
+        if (on) {
+            android.net.wifi.WifiManager w = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            int most = android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+            int[] ways = Build.VERSION.SDK_INT >= 29 ? new int[] {most, android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY} : new int[] {most};
+            locks = new android.net.wifi.WifiManager.WifiLock[ways.length];
+            for (int i = 0; i < ways.length; i++) {
+                locks[i] = w.createWifiLock(ways[i], "Red Deck remote");
+                locks[i].setReferenceCounted(false);
+                locks[i].acquire();
+            }
+        } else {
+            for (android.net.wifi.WifiManager.WifiLock l : locks) l.release();
+            locks = null;
         }
     }
 
@@ -832,6 +871,7 @@ public final class MainActivity extends Activity {
         Ui.show(foot, connected && screen < REMOTE && !wide);
         for (int i = 0; i <= TV; i++) Ui.show(view(i), connected && screen == i);
         remote.shown(connected && screen == REMOTE);
+        awake(connected && screen >= REMOTE);
         tv.set(lastTv);
         remote.playing(p == null ? null : (Boolean) p.optBoolean("on"));
         // Only a cover colours its page; a film's picture is large enough.

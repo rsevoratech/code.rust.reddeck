@@ -13,9 +13,10 @@ An old Android phone as a control deck for a Windows PC. Four screens, and a TV 
   films that belong together are one card.
   One that is still being downloaded has a shelf of its own until all of it is there; samples are left out.
 - **TV mode** - the monitor becomes a TV: a full-screen home page with the films and tiles for Hotstar, Prime Video,
-  Netflix and YouTube, and the phone its remote, with arrows, OK, Back and Home. Films play in VLC. Services are their
-  websites in a full-screen window of their own, larger than on a desk; the arrows move a red frame through them, and
-  the pointer of the magic remote is there for what the arrows miss. The first sign-in needs the PC's keyboard.
+  Netflix and YouTube, and the phone its remote: what is on the TV, arrows with OK, Back, Home, and a button for each
+  service. The still of the chosen film fills the screen. Films play in VLC. Services are their websites in a
+  full-screen window of their own, larger than on a desk; the arrows move a white frame through them, and the pointer
+  is there for what the arrows miss. The first sign-in needs the PC's keyboard.
 
 - `pc/` – the PC program, Rust. Build: `cargo build --release` in `pc`.
 - `phone/` – the phone app, plain Java, Android 9 or newer. Build: `phone/build.ps1`.
@@ -64,7 +65,8 @@ from the browser's address bar, kept only in memory, and never leaves the PC.
 - Pictures of windows (`shots.rs`) are taken only while the phone shows that screen, are never written to a file by Red
   Deck, and leave the phone's memory with that screen. There are none of private windows, of browsers whose private
   windows cannot be told apart (all but Edge and Chrome), or of programs that forbid recording their window.
-- TV mode (`tv.rs`) runs in the browser part of Windows (WebView2) and opens no port. The phone sends one of twelve keys.
+- TV mode (`tv.rs`) runs in the browser part of Windows (WebView2) and opens no port. The phone sends one of twelve keys, or the place of a
+  service in a fixed list.
   The home page comes out of the program itself and can load nothing else; it names films by their id and services by
   their place in a fixed list. Services see none of that: they get no messages, downloads, windows, camera or place,
   only encrypted pages, and a folder for sign-ins apart from the browser (`%LOCALAPPDATA%\Red Deck\tv`). The script
@@ -76,6 +78,12 @@ from the browser's address bar, kept only in memory, and never leaves the PC.
 
 ## How things work
 
+- TV mode shows a service only once its page has drawn something; until then its colour covers for it. The service that
+  was left last sleeps, muted, so that it is there again at once. It is closed when less than 400 MB of memory are free,
+  after 15 minutes, or when another one is opened.
+- The TV's home page paints the large picture and the shade over it into one layer and moves everything else by itself, so
+  that weak graphics keep up at 2560 × 1440. Rows of films are made only when they come near.
+- While the phone shows a remote it asks Android to keep its Wi-Fi from resting between two presses.
 - VLC is linked by itself: the program turns on VLC's own web interface in its settings file. A VLC that was open
   before that has only play, previous, next and volume until it is started again.
 - TV mode goes to a monitor beside the laptop's own screen if there is one. Its browser part runs only while it is open,

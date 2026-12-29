@@ -15,15 +15,16 @@ use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CallDevToolsProtocolMethodCompletedHandler, CreateCoreWebView2ControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler, ExecuteScriptCompletedHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler, WebMessageReceivedEventHandler,
-    WebResourceRequestedEventHandler, take_pwstr,
+    CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler, ExecuteScriptCompletedHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    TrySuspendCompletedHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -33,10 +34,10 @@ use windows::core::{BOOL, Interface, PCWSTR, PWSTR, w};
 
 /// The services on the home page: name, address, colour. A phone or the page only ever names one by its place here.
 const SERVICES: [(&str, &str, &str); 4] = [
-    ("Hotstar", "https://www.hotstar.com/in/home", "#123a8c"),
-    ("Prime Video", "https://www.primevideo.com/", "#0f79af"),
-    ("Netflix", "https://www.netflix.com/browse", "#a3121a"),
-    ("YouTube", "https://www.youtube.com/", "#c8281f"),
+    ("Hotstar", "https://www.hotstar.com/in/home", "#1746a8"),
+    ("Prime Video", "https://www.primevideo.com/", "#0a7fb8"),
+    ("Netflix", "https://www.netflix.com/browse", "#a80f18"),
+    ("YouTube", "https://www.youtube.com/", "#cf2222"),
 ];
 /// The home page's own address. Nothing on a network answers to it; every answer comes from `answer` below.
 const HOME: &str = "https://tv.red-deck.invalid/";
@@ -48,10 +49,14 @@ const ACROSS: f64 = 1536.0;
 
 const CLASS: PCWSTR = w!("RedDeckTv");
 const WAKE: u32 = WM_APP + 1;
-/// Timers: how the service's page is doing, and the film list after VLC wrote down where it was.
+/// Timers: how the service's page is doing, the film list after VLC wrote down where it was, a picture for a test, and
+/// whether the service that was left may still wait.
 const LOOK: usize = 1;
 const AGAIN: usize = 2;
 const SHOT: usize = 3;
+const KEEP: usize = 4;
+/// A service is covered until its page has something to show, but no longer than this.
+const COVERED: Duration = Duration::from_secs(12);
 
 /// The complete list of keys on the phone's TV remote.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -68,11 +73,17 @@ pub enum Key {
     Quieter,
     Open,
     Close,
+    /// A service, by its place in the list.
+    Site(usize),
 }
 
 impl Key {
     pub fn parse(v: &Value) -> Option<Key> {
-        Some(match v["a"].as_str()? {
+        let a = v["a"].as_str()?;
+        if let Some(n) = a.strip_prefix("site") {
+            return (0..SERVICES.len()).find(|i| i.to_string() == n).map(Key::Site);
+        }
+        Some(match a {
             "up" => Key::Up,
             "down" => Key::Down,
             "left" => Key::Left,
@@ -227,6 +238,21 @@ struct View {
     page: ICoreWebView2,
 }
 
+/// A service that was left. It sleeps, without sound and without work, so that it is there at once when it is wanted.
+struct Kept {
+    n: usize,
+    view: View,
+    since: Instant,
+}
+
+/// What is chosen on the home page; the phone shows it too.
+#[derive(Clone, PartialEq)]
+enum On {
+    Nothing,
+    Film(String, String),
+    Site(usize),
+}
+
 #[derive(Clone, PartialEq)]
 enum At {
     Home,
@@ -241,6 +267,11 @@ struct Screen {
     env: Option<ICoreWebView2Environment>,
     home: Option<View>,
     site: Option<View>,
+    /// Whether the service's page is on the screen; until then the home page covers for it.
+    shown: bool,
+    asked: Instant,
+    kept: Option<Kept>,
+    on: On,
     at: At,
     plays: bool,
     /// The page a video was made to fill the screen on, so that it is done once only.
@@ -281,7 +312,7 @@ fn run(app: &Arc<App>) -> windows::core::Result<()> {
         RegisterClassExW(&class); // the second time it is there already
         let r = monitor();
         let h = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, w!("Red Deck TV"), WS_POPUP | WS_CLIPCHILDREN, r.left, r.top, r.right - r.left, r.bottom - r.top, None, None, Some(inst), None)?;
-        S.set(Some(Screen { app: app.clone(), wnd: h, env: None, home: None, site: None, at: At::Home, plays: false, filled: String::new(), browser: None, dropped: None }));
+        S.set(Some(Screen { app: app.clone(), wnd: h, env: None, home: None, site: None, shown: false, asked: Instant::now(), kept: None, on: On::Nothing, at: At::Home, plays: false, filled: String::new(), browser: None, dropped: None }));
         let _ = ShowWindow(h, SW_SHOW);
         crate::desk::front(h);
         app.tv.wnd.store(h.0 as isize, SeqCst);
@@ -456,6 +487,9 @@ fn later(m: Msg) {
 fn home(v: &View) -> windows::core::Result<()> {
     let Some(app) = with(|s| s.app.clone()) else { return Ok(()) };
     unsafe {
+        if let Ok(c) = v.control.cast::<ICoreWebView2Controller2>() {
+            c.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 255, R: 12, G: 8, B: 9 })?; // no white before the first picture
+        }
         v.page.Settings()?.SetIsWebMessageEnabled(true)?;
         let mut t = 0;
         let dir = app.dir.join("pictures");
@@ -465,7 +499,7 @@ fn home(v: &View) -> windows::core::Result<()> {
             let mut u = PWSTR::null();
             a.Request()?.Uri(&mut u)?;
             let (kind, body) = answer(&take_pwstr(u), &dir).unwrap_or_default();
-            let head = format!("Content-Type: {kind}\r\nCache-Control: no-cache\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'");
+            let head = format!("Content-Type: {kind}\r\nCache-Control: private, max-age=3600\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'");
             let (code, word) = if body.is_empty() { (404, w!("Not found")) } else { (200, w!("OK")) };
             let s = SHCreateMemStream(Some(&body));
             let Some(Some(env)) = with(|s| s.env.clone()) else { return Ok(()) };
@@ -532,7 +566,7 @@ fn wish(v: &Value) {
             let _ = app.films.send(films::Msg::Picture(Who::Tv, id));
         }
         Some("film") => {
-            let Some(title) = app.shelf.lock().unwrap().iter().find(|f| f.id == id).map(|f| f.title.clone()) else { return };
+            let Some(title) = titled(&app, &id) else { return post("{\"t\":\"home\"}") };
             let at = v["at"].as_i64().filter(|a| (0..=172_800_000).contains(a)).unwrap_or(0);
             with(|s| {
                 s.dropped = None;
@@ -546,12 +580,22 @@ fn wish(v: &Value) {
         }
         Some("site") => {
             if let Some(n) = v["n"].as_u64().map(|n| n as usize).filter(|n| *n < SERVICES.len()) {
-                site(n);
+                self::site(n);
             }
+        }
+        Some("at") => {
+            let site = v["n"].as_u64().map(|n| n as usize).filter(|n| *n < SERVICES.len()).map(On::Site);
+            let on = site.or_else(|| titled(&app, &id).map(|t| On::Film(id, t))).unwrap_or(On::Nothing);
+            with(|s| s.on = on);
+            tell_phones();
         }
         Some("close") => later(Msg::Key(Key::Close)),
         _ => {}
     }
+}
+
+fn titled(app: &App, id: &str) -> Option<String> {
+    app.shelf.lock().unwrap().iter().find(|f| f.id == id).map(|f| f.title.clone())
 }
 
 fn post(json: &str) {
@@ -565,25 +609,73 @@ fn allowed(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("about:") || crate::test_arg("--tv-site").is_some_and(|t| url.starts_with(&t))
 }
 
-/// Opens a service over the home page.
+/// Puts a service's page over the whole window, or beside it, where it draws already but is not seen yet.
+fn fit(h: HWND, v: &View, shown: bool) -> windows::core::Result<()> {
+    let mut r = RECT::default();
+    unsafe {
+        GetClientRect(h, &mut r)?;
+        let (wide, high) = (r.right, r.bottom);
+        v.control.SetZoomFactor((wide as f64 / ACROSS * 96.0 / GetDpiForWindow(h).max(96) as f64).clamp(0.5, 4.0))?;
+        let left = if shown { 0 } else { wide };
+        v.control.SetBounds(RECT { left, top: 0, right: left + wide, bottom: high })
+    }
+}
+
+/// The page of the service has something to show: the home page makes room and rests.
+fn uncover() {
+    let Some((h, Some(v), home, from)) = with(|s| {
+        s.shown = true;
+        (s.wnd, s.site.clone(), s.home.clone(), s.asked)
+    }) else {
+        return;
+    };
+    let _ = fit(h, &v, true);
+    unsafe {
+        let _ = v.control.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        if let Some(v) = home {
+            let _ = v.control.SetIsVisible(false);
+        }
+        SetTimer(Some(h), LOOK, 1200, None);
+    }
+    log(&format!("shown {}", from.elapsed().as_millis()));
+    tell_phones();
+}
+
+/// Opens a service. The home page covers for it until there is something to see.
 fn site(n: usize) {
-    let Some(Some(env)) = with(|s| {
-        (s.at, s.filled, s.plays) = (At::Site(n), String::new(), false);
-        s.env.clone()
+    let Some((h, Some(env), kept)) = with(|s| {
+        (s.at, s.filled, s.plays, s.shown, s.asked) = (At::Site(n), String::new(), false, false, Instant::now());
+        (s.wnd, s.env.clone(), s.kept.take())
     }) else {
         return;
     };
     log(&format!("site {}", SERVICES[n].0));
     tell_phones();
+    unsafe {
+        let _ = KillTimer(Some(h), KEEP);
+        match kept {
+            // It wakes up where it was left.
+            Some(k) if k.n == n && fit(h, &k.view, false).is_ok() && k.view.control.SetIsVisible(true).is_ok() => {
+                if let Ok(p) = k.view.page.cast::<ICoreWebView2_8>() {
+                    let _ = p.SetIsMuted(false);
+                }
+                log("awake");
+                with(|s| s.site = Some(k.view));
+                SetTimer(Some(h), LOOK, 60, None);
+                return;
+            }
+            Some(k) => {
+                let _ = k.view.control.Close();
+            }
+            None => {}
+        }
+    }
     view(&env, move |v| unsafe {
         // Home was pressed before it was there.
         if with(|s| s.at != At::Site(n) || s.site.is_some()).unwrap_or(true) {
             return v.control.Close();
         }
-        let mut r = RECT::default();
-        let h = with(|s| s.wnd).unwrap_or_default();
-        GetClientRect(h, &mut r)?;
-        v.control.SetZoomFactor((r.right as f64 / ACROSS * 96.0 / GetDpiForWindow(h).max(96) as f64).clamp(0.5, 4.0))?;
+        fit(h, &v, false)?;
         let mut t = 0;
         v.page.add_NavigationStarting(&NavigationStartingEventHandler::create(Box::new(|_, a| {
             let Some(a) = a else { return Ok(()) };
@@ -599,49 +691,107 @@ fn site(n: usize) {
             let u = take_pwstr(u);
             if allowed(&u) { p.Navigate(PCWSTR(wide(&u).as_ptr())) } else { Ok(()) }
         })), &mut t)?;
-        v.page.add_ProcessFailed(&ProcessFailedEventHandler::create(Box::new(|_, a| {
+        v.page.add_NavigationCompleted(&NavigationCompletedEventHandler::create(Box::new(|p, a| {
+            // Without a network the browser's own page says so; it never reports that it is there.
+            let (Some(p), Some(a)) = (p, a) else { return Ok(()) };
+            let (mut ok, mut why) = (BOOL(0), COREWEBVIEW2_WEB_ERROR_STATUS::default());
+            a.IsSuccess(&mut ok)?;
+            a.WebErrorStatus(&mut why)?;
+            let covered = with(|s| !s.shown && s.site.as_ref().is_some_and(|v| v.page == p)).unwrap_or(false);
+            if covered && !ok.as_bool() && why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+                log(&format!("no page {}", why.0));
+                uncover();
+            }
+            Ok(())
+        })), &mut t)?;
+        v.page.add_ProcessFailed(&ProcessFailedEventHandler::create(Box::new(|p, a| {
             // The home page says it when the whole browser part is gone.
             if let Some(Broken::Page) = broken(a) {
-                later(Msg::Key(Key::Home));
+                let kept = with(|s| s.kept.take_if(|k| Some(&k.view.page) == p.as_ref())).flatten();
+                if kept.is_none() {
+                    later(Msg::Key(Key::Home));
+                }
             }
             Ok(())
         })), &mut t)?;
         v.page.AddScriptToExecuteOnDocumentCreated(PCWSTR(wide(ARROWS).as_ptr()), &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(()))))?;
         let url = crate::test_arg("--tv-site").unwrap_or_else(|| SERVICES[n].1.into());
         v.page.Navigate(PCWSTR(wide(&url).as_ptr()))?;
-        v.control.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)?;
-        let h = with(|s| {
-            s.site = Some(v.clone());
-            s.wnd
-        });
-        if let Some(Some(v)) = with(|s| s.home.clone()) {
-            let _ = v.control.SetIsVisible(false);
-        }
-        SetTimer(h, LOOK, 1200, None);
+        with(|s| s.site = Some(v.clone()));
+        SetTimer(Some(h), LOOK, 150, None);
         Ok(())
     });
 }
 
-/// Back to the home page, from wherever it is. A service is closed for good, which frees its memory.
-fn go_home() {
-    let Some((app, h, was, site, home)) = with(|s| {
+/// Whether a service that was left may still wait: only while memory is plentiful, and not for ever.
+fn stays(free: u64, since: Duration) -> bool {
+    free > 400 << 20 && since < Duration::from_secs(15 * 60)
+}
+
+fn free() -> u64 {
+    let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // A test must not depend on what else is open on the PC.
+    if crate::test_arg("--tv-site").is_some() || unsafe { GlobalMemoryStatusEx(&mut m) }.is_err() { u64::MAX } else { m.ullAvailPhys }
+}
+
+/// Puts the service that was left to sleep. Whatever does not go to sleep is closed, so nothing plays on unseen.
+fn keep(h: HWND, n: usize, v: View) {
+    let slept = (|| unsafe {
+        v.page.cast::<ICoreWebView2_8>()?.SetIsMuted(true)?;
+        let none = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+        v.page.ExecuteScript(w!("document.querySelectorAll('video,audio').forEach(v=>v.pause())"), &none)?;
+        v.control.SetIsVisible(false)?;
+        let p = v.page.clone();
+        v.page.cast::<ICoreWebView2_3>()?.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(move |r, ok| {
+            let gone = with(|s| s.kept.take_if(|k| k.view.page == p && (r.is_err() || !ok))).flatten();
+            log(if gone.is_some() { "does not sleep" } else { "asleep" });
+            if let Some(k) = gone {
+                let _ = k.view.control.Close();
+            }
+            Ok(())
+        })))
+    })();
+    if slept.is_err() {
+        let _ = unsafe { v.control.Close() };
+        return;
+    }
+    let old = with(|s| s.kept.replace(Kept { n, view: v, since: Instant::now() })).flatten();
+    unsafe {
+        if let Some(k) = old {
+            let _ = k.view.control.Close();
+        }
+        SetTimer(Some(h), KEEP, 20_000, None);
+    }
+}
+
+/// Back to the home page, from wherever it is. With `next` it only covers for the service that comes now.
+fn go_home(next: Option<usize>) {
+    let Some((app, h, was, site, shown, home)) = with(|s| {
         s.plays = false;
         let was = std::mem::replace(&mut s.at, At::Home);
         if let At::Film(id, _, from, false) = &was {
             s.dropped = Some((id.clone(), *from));
         }
-        (s.app.clone(), s.wnd, was, s.site.take(), s.home.clone())
+        (s.app.clone(), s.wnd, was, s.site.take(), std::mem::take(&mut s.shown), s.home.clone())
     }) else {
         return;
     };
+    post(&match next {
+        Some(n) => json!({"t": "site", "n": n}).to_string(),
+        None => json!({"t": "home"}).to_string(),
+    });
     unsafe {
         let _ = KillTimer(Some(h), LOOK);
         if let Some(v) = home {
             let _ = v.control.SetIsVisible(true);
             let _ = v.control.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         }
-        if let Some(v) = site {
-            let _ = v.control.Close();
+        match (site, &was) {
+            (Some(v), At::Site(n)) if shown && next.is_none() && stays(free(), Duration::ZERO) => keep(h, *n, v),
+            (Some(v), _) => {
+                let _ = v.control.Close();
+            }
+            _ => {}
         }
         if matches!(was, At::Film(..)) {
             end_film(&app);
@@ -651,8 +801,10 @@ fn go_home() {
             crate::desk::front(h);
         }
     }
-    log("home again");
-    tell_phones();
+    if next.is_none() {
+        log("home again");
+        tell_phones();
+    }
 }
 
 /// Closes VLC, which then writes down where the film was. In a test only its own VLC is stopped.
@@ -674,12 +826,19 @@ fn end_film(app: &App) {
 
 fn tell_phones() {
     let Some((app, v)) = with(|s| {
-        let (at, name) = match &s.at {
-            At::Home => ("home", "Home"),
-            At::Site(n) => ("site", SERVICES[*n].0),
-            At::Film(_, t, ..) => ("film", t.as_str()),
+        let service = |n: usize| (SERVICES[n].0, None, Some(n));
+        // Where it is, whether that is still on its way, and what there is to see: a name with a film or a service.
+        let (at, busy, (name, film, n)) = match &s.at {
+            At::Home => ("home", false, match &s.on {
+                On::Nothing => ("Home", None, None),
+                On::Film(id, t) => (t.as_str(), Some(id), None),
+                On::Site(n) => service(*n),
+            }),
+            At::Site(n) => ("site", !s.shown, service(*n)),
+            At::Film(id, t, _, seen) => ("film", !seen, (t.as_str(), Some(id), None)),
         };
-        (s.app.clone(), json!({"t": "tv", "on": true, "at": at, "name": name, "play": s.plays}))
+        let apps: Vec<_> = SERVICES.iter().map(|s| json!([s.0, s.2])).collect();
+        (s.app.clone(), json!({"t": "tv", "on": true, "at": at, "name": name, "play": s.plays, "busy": busy, "film": film, "n": n, "apps": apps}))
     }) else {
         return;
     };
@@ -687,13 +846,13 @@ fn tell_phones() {
 }
 
 fn act(m: Msg) {
-    let Some((app, h, at, site)) = with(|s| (s.app.clone(), s.wnd, s.at.clone(), s.site.clone())) else { return };
+    let Some((app, h, at, site, shown)) = with(|s| (s.app.clone(), s.wnd, s.at.clone(), s.site.clone(), s.shown)) else { return };
     match m {
         Msg::Line(s) => {
             // A film that cannot be opened leads back here; the reason is for the phone, which is in the hand.
             if let Some(why) = serde_json::from_str::<Value>(&s).ok().filter(|v| v["t"] == "note").and_then(|v| Some(v["s"].as_str()?.to_string())) {
                 note(&app, &why);
-                go_home();
+                go_home(None);
             } else {
                 post(&s);
             }
@@ -719,7 +878,7 @@ fn act(m: Msg) {
                 }
                 tell_phones();
             } else if seen || from.elapsed() > Duration::from_secs(25) {
-                go_home();
+                go_home(None);
             }
         }
         Msg::Key(Key::Close) => {
@@ -731,14 +890,20 @@ fn act(m: Msg) {
             }
         }
         Msg::Key(k @ (Key::Louder | Key::Quieter)) => volume(k),
-        Msg::Key(Key::Home) if at != At::Home => go_home(),
+        Msg::Key(Key::Site(n)) => {
+            if at != At::Site(n) {
+                go_home(Some(n));
+                self::site(n);
+            }
+        }
+        Msg::Key(Key::Home) if at != At::Home => go_home(None),
         Msg::Key(k) => match at {
             At::Home => post(&json!({"t": "key", "k": if k == Key::Home { "top" } else { k.name() }}).to_string()),
             At::Site(_) => {
-                if let Some(v) = site {
+                if let Some(v) = site.filter(|_| shown) {
                     ask(&v, k.name());
                 } else if k == Key::Back {
-                    go_home();
+                    go_home(None);
                 }
             }
             At::Film(..) => {
@@ -748,7 +913,7 @@ fn act(m: Msg) {
                     Key::Ok | Key::Play => What::Toggle,
                     Key::Up => return volume(Key::Louder),
                     Key::Down => return volume(Key::Quieter),
-                    _ => return go_home(),
+                    _ => return go_home(None),
                 };
                 let _ = app.hub.send(Ev::Do(Act { player: crate::hub::VLC.into(), what }));
             }
@@ -788,6 +953,14 @@ fn answered(v: &View, k: &str, a: &Value) {
         Some((p(0)?, p(1)?))
     };
     if k == "state" {
+        // An answer of a page that was left meanwhile counts for nothing.
+        let Some((true, shown)) = with(|s| (s.site.as_ref().is_some_and(|w| w.page == v.page), s.shown)) else { return };
+        if !shown {
+            if a["seen"] == true {
+                uncover();
+            }
+            return;
+        }
         let plays = a["play"] == true;
         let new = with(|s| std::mem::replace(&mut s.plays, plays) != plays);
         if new == Some(true) {
@@ -851,7 +1024,7 @@ fn tool(v: &View, what: &str, how: Value) {
 /// A picture of what is shown, for tests.
 fn picture(to: PathBuf) {
     use windows::Win32::System::Com::{STREAM_SEEK_SET, StructuredStorage::CreateStreamOnHGlobal};
-    let Some(Some(v)) = with(|s| s.site.clone().or(s.home.clone())) else { return };
+    let Some(Some(v)) = with(|s| s.site.clone().filter(|_| s.shown).or(s.home.clone())) else { return };
     unsafe {
         let Ok(s) = CreateStreamOnHGlobal(HGLOBAL::default(), true) else { return };
         let out = s.clone();
@@ -881,9 +1054,24 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 all.into_iter().for_each(act);
             }
             WM_TIMER if wp.0 == LOOK => {
-                if let Some(Some(v)) = with(|s| s.site.clone()) {
+                if let Some((Some(v), late)) = with(|s| (s.site.clone(), !s.shown && s.asked.elapsed() > COVERED)) {
+                    if late {
+                        uncover();
+                    }
                     ask(&v, "state");
                 }
+            }
+            WM_TIMER if wp.0 == KEEP => {
+                let room = free();
+                match with(|s| (s.kept.take_if(|k| !stays(room, k.since.elapsed())), s.kept.is_some())) {
+                    Some((Some(k), _)) => {
+                        log("let go");
+                        let _ = k.view.control.Close();
+                    }
+                    Some((None, true)) => return LRESULT(0),
+                    _ => {}
+                }
+                let _ = KillTimer(Some(h), KEEP);
             }
             WM_TIMER if wp.0 == SHOT => {
                 if let Some(f) = crate::test_arg("--tv-shot") {
@@ -899,12 +1087,17 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_SIZE => {
                 let mut r = RECT::default();
                 let _ = GetClientRect(h, &mut r);
-                for v in with(|s| [s.home.clone(), s.site.clone()]).into_iter().flatten().flatten() {
-                    let _ = v.control.SetBounds(r);
+                if let Some((home, site, shown)) = with(|s| (s.home.clone(), s.site.clone(), s.shown)) {
+                    if let Some(v) = home {
+                        let _ = v.control.SetBounds(r);
+                    }
+                    if let Some(v) = site {
+                        let _ = fit(h, &v, shown);
+                    }
                 }
             }
             WM_SETFOCUS => {
-                if let Some(Some(v)) = with(|s| s.site.clone().or(s.home.clone())) {
+                if let Some(Some(v)) = with(|s| s.site.clone().filter(|_| s.shown).or(s.home.clone())) {
                     let _ = v.control.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                 }
             }
@@ -913,9 +1106,9 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
             }
             WM_CLOSE => {
-                let gone = with(|s| (s.app.clone(), matches!(s.at, At::Film(..)), s.site.take(), s.home.take(), s.env.take()));
-                if let Some((app, film, site, home, _env)) = gone {
-                    for v in [site, home].into_iter().flatten() {
+                let gone = with(|s| (s.app.clone(), matches!(s.at, At::Film(..)), s.site.take(), s.kept.take().map(|k| k.view), s.home.take(), s.env.take()));
+                if let Some((app, film, site, kept, home, _env)) = gone {
+                    for v in [site, kept, home].into_iter().flatten() {
                         let _ = v.control.Close();
                     }
                     if film {
@@ -940,6 +1133,13 @@ mod tests {
         let k = |a: &str| Key::parse(&json!({"a": a}));
         assert_eq!((k("up"), k("close")), (Some(Key::Up), Some(Key::Close)));
         assert!(k("https://example.com").is_none() && Key::parse(&json!({})).is_none());
+        assert_eq!((k("site0"), k("site3")), (Some(Key::Site(0)), Some(Key::Site(3))));
+        assert!(["site", "site4", "site03", "site-1", "site+1", "site99999999999999999999"].iter().all(|a| k(a).is_none()));
+    }
+    #[test]
+    fn a_service_waits_only_while_there_is_room() {
+        let min = |n: u64| Duration::from_secs(n * 60);
+        assert!(stays(2 << 30, min(5)) && !stays(300 << 20, min(0)) && !stays(2 << 30, min(16)));
     }
     #[test]
     fn the_home_page_loads_only_its_own_things() {

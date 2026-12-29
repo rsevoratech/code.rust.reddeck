@@ -92,13 +92,22 @@ public final class TestTv {
         TestPhone.check("the home page is there (" + t + " ms)", t >= 0);
         Thread.sleep(1500);
         keep("home");
-        keys("down", "right", "right");
+        JSONObject m = new JSONObject(p.tv);
+        TestPhone.check("the phone has the services in their colours", m.getJSONArray("apps").length() == 4 && m.getJSONArray("apps").getJSONArray(2).getString(0).equals("Netflix"));
+        keys("down");
+        m = tv(3000, x -> !x.isNull("film"));
+        TestPhone.check("the phone is told which film is chosen", m != null && m.getString("at").equals("home") && m.getString("name").startsWith("Test"));
+        keep("films");
+        keys("up", "right", "right");
+        m = tv(3000, x -> x.optInt("n", -1) == 2);
+        TestPhone.check("and which service", m != null && m.getString("at").equals("home") && m.getString("name").equals("Netflix"));
         keep("row");
         p.link.tv("ok");
-        JSONObject m = tv(4000, x -> x.optString("at").equals("site"));
-        TestPhone.check("the third service opens", m != null && m.getString("name").equals("Netflix"));
-        t = says("page Test service", 15000);
-        TestPhone.check("its page is there (" + t + " ms)", t >= 0);
+        m = tv(4000, x -> x.optString("at").equals("site"));
+        TestPhone.check("the third service opens, and says so at once", m != null && m.getString("name").equals("Netflix") && m.getBoolean("busy"));
+        t = says("shown", 15000);
+        TestPhone.check("its page is shown once it drew something (" + t + " ms)", t >= 0 && tv(2000, x -> !x.getBoolean("busy")) != null);
+        TestPhone.check("it is the page", says("page Test service", 4000) >= 0);
 
         picks("a1", "right");
         picks("a2", "right");
@@ -112,9 +121,15 @@ public final class TestTv {
 
         p.link.tv("home");
         TestPhone.check("Home leaves the service", at(3000, "home"));
+        TestPhone.check("which goes to sleep", says("asleep", 5000) >= 0);
         Thread.sleep(500);
-        keys("ok");
-        TestPhone.check("the same one opens again", at(4000, "site") && says("page Test service", 15000) >= 0);
+        p.link.tv("ok");
+        t = says("shown", 5000);
+        TestPhone.check("the same one is there again at once (" + t + " ms)", t >= 0 && t < 1000 && says("page ", 4000) >= 0);
+        picks("d4"); // where it was left
+        p.link.tv("site0");
+        m = tv(4000, x -> x.optInt("n", -1) == 0);
+        TestPhone.check("a service straight from another one", m != null && m.getString("at").equals("site") && says("shown", 15000) >= 0 && says("page Test service", 4000) >= 0);
         picks("home", "right", "up", "left", "left", "left");
         keys("right", "ok");
         TestPhone.check("a link for a new window stays in this one", says("page Page two", 6000) >= 0);
@@ -151,7 +166,7 @@ public final class TestTv {
         keys("home");
         TestPhone.check("and then the service", at(5000, "home"));
 
-        keys("down", "down", "ok");
+        keys("down", "ok");
         m = tv(4000, x -> x.optString("at").equals("film"));
         TestPhone.check("a film of one's own opens", m != null && m.getBoolean("play") && m.getString("name").startsWith("Test"));
         t = p.until("vlc", 8000, x -> x.getBoolean("on") && !x.optString("film").isEmpty());
@@ -172,6 +187,12 @@ public final class TestTv {
         }
         TestPhone.check("Back ends the film", home && over);
         if (!home || !over) System.out.println("      home " + home + ", VLC " + p.player("vlc"));
+        p.link.tv("site3");
+        TestPhone.check("a service straight from home", tv(4000, x -> x.optString("at").equals("site") && x.optInt("n", -1) == 3) != null);
+        p.link.tv("back");
+        TestPhone.check("Back leaves it while it is still on its way", at(3000, "home"));
+        Thread.sleep(500);
+        keys("down");
         p.link.tv("ok"); // the same film, left again at once
         Thread.sleep(150);
         p.link.tv("back");

@@ -84,7 +84,7 @@
     if (!ring) {
       ring = document.createElement('div');
       ring.setAttribute('aria-hidden', 'true');
-      ring.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;box-sizing:border-box;border:4px solid #ff5a4d;border-radius:12px;box-shadow:0 0 0 3px rgba(18,12,13,.85),0 0 24px rgba(255,90,77,.45);transition:opacity .15s;margin:0;padding:0';
+      ring.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;box-sizing:border-box;border:4px solid #fff6f2;border-radius:12px;box-shadow:0 0 0 3px rgba(12,8,9,.8),inset 0 0 0 2px rgba(12,8,9,.45);transition:opacity .15s;will-change:transform;margin:0;padding:0';
     }
     const f = document.fullscreenElement, on = f && !f.matches('video') ? f : document.documentElement;
     if (ring.parentNode !== on) on.append(ring);
@@ -141,11 +141,13 @@
     return null;
   }
 
+  let seen = false; // whether the page has drawn anything
   function answer(k) {
     const v = video();
     if (k === 'state') {
+      seen ||= performance.getEntriesByName('first-contentful-paint').length > 0;
       const tube = /(^|\.)youtube\.com$/.test(location.hostname) && location.pathname === '/watch';
-      return { play: !!v && !v.paused && !v.ended, watch: watching(), title: document.title, fill: tube && !document.fullscreenElement && !!v && v.readyState > 2 && !v.paused };
+      return { seen, play: !!v && !v.paused && !v.ended, watch: watching(), title: document.title, fill: tube && !document.fullscreenElement && !!v && v.readyState > 2 && !v.paused };
     }
     if (k === 'play') { if (v) v.paused ? v.play().catch(() => {}) : v.pause(); return { done: true }; }
     tapped = performance.now();

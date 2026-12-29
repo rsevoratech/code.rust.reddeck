@@ -256,17 +256,26 @@ try {
     function Says($what, $ms = 6000) { Until $ms { @(Get-Content "$tmp\tv.txt" -ErrorAction SilentlyContinue) -contains $what } }
     [void][Hidden]::Picture("$Shots\pc-window.png", 108) # allows the pointer
     [void](Tap 'Shortcuts'); Shot 'tv-tile'; Check 'its tile opens TV mode' ((Tap 'TV mode') -and (See 'Close TV mode') -ne $null -and (Says 'home' 20000)); Start-Sleep 1; Shot 'tv'
+    function Awake { [bool]((Adb shell dumpsys wifi) -match 'WifiLock\{Red Deck remote.*') }
+    Check 'the Wi-Fi stays awake for the remote' (Until 3000 { Awake })
+    Check 'the remote shows the film that is chosen on the TV' ((See 'Test Film') -ne $null -and (See 'Home, seen up to *') -ne $null)
     # Held, an arrow goes on by itself: from the first service to the last.
-    [void](Tap 'Down'); Start-Sleep -Milliseconds 300; [void](Tap 'Down'); $r = See 'Right'; Drag $r.X $r.Y $r.X $r.Y 1100; [void](Tap 'OK')
-    Check 'an arrow that is held goes on, and OK opens the service' ((See 'YouTube') -ne $null -and (Says 'page Test service' 15000)); Shot 'tv-site'
-    Check 'the pointer is one tap away' ((Until 9000 { [void](Tap 'Pointer' 1000); (See 'Pointer pad' 700) -ne $null })); Start-Sleep -Milliseconds 800
-    Shell input keyevent KEYCODE_BACK; Check 'and leads back to the arrows' ((See 'Close TV mode') -ne $null)
+    [void](Tap 'Down'); $r = See 'Right'; Drag $r.X $r.Y $r.X $r.Y 1100; [void](Tap 'OK')
+    Check 'an arrow that is held goes on, and OK opens the service' ((See 'On the TV' 15000) -ne $null -and (Says 'site YouTube') -and (Says 'page Test service' 15000)); Shot 'tv-site'
+    [void](Tap 'Open Netflix'); Check 'a service opens straight from the remote' ((Says 'site Netflix') -and (See 'On the TV' 15000) -ne $null)
+    Check 'the pointer takes the place of the arrows' ((Until 9000 { [void](Tap 'Pointer' 1000); (See 'Slide to move the pointer' 700) -ne $null })); Shot 'tv-pointer'
+    $s = See 'Slide to move the pointer'; Remove-Item "$tmp\hand.txt" -ErrorAction SilentlyContinue; Drag ($s.X - 200) ($s.Y - 200) ($s.X + 100) ($s.Y - 200) 300; Shell input tap $s.X ($s.Y - 200)
+    Check 'a finger that slides moves it, a tap clicks' (Until 3000 { $h = @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue); ($h -like 'by *' -or $h -like 'By*') -and ($h -like '*click*') })
+    [void](Tap 'Point with the phone'); Check 'the magic remote is one tap away' ((See 'Pointer pad') -ne $null); Start-Sleep -Milliseconds 800
+    Shell input keyevent KEYCODE_BACK; Check 'and leads back' ((See 'Close TV mode') -ne $null)
+    [void](Tap 'Pointer'); Check 'the arrows come back' ((See 'OK') -ne $null)
     Shell input keyevent KEYCODE_VOLUME_UP; Check "the phone's volume keys are the TV's" (Until 3000 { @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue)[-1] -eq 'Louder' })
     Start-Sleep -Milliseconds 800; Shell input keyevent KEYCODE_BACK; Check 'Back of the phone only hides the remote' ((See 'TV mode, on') -ne $null); Shot 'tv-on'
-    [void](Tap 'TV mode, on'); Check 'Home leaves the service' ((Tap 'Home') -and (See 'On the TV') -ne $null -and (Gone 'YouTube'))
+    Check 'and the Wi-Fi may rest again' (Until 3000 { -not (Awake) })
+    [void](Tap 'TV mode, on'); Check 'Home leaves the service' ((Tap 'Home') -and (See 'Home, app') -ne $null -and (Says 'asleep'))
     [void](Tap 'Play'); Check 'Play goes on with the last film' ((See 'Playing on the TV' 9000) -ne $null -and (Until 6000 { (Vlc).state -eq 'playing' })); Shot 'tv-film'
     Turn 1; Check 'it works sideways' ((See 'OK') -ne $null -and (Tap 'OK') -and (Until 4000 { (Vlc).state -eq 'paused' }) -and (See 'Paused') -ne $null); Shot 'wide-tv'; Turn 0
-    Check 'Back ends the film' ((Tap 'Back') -and (See 'On the TV' 6000) -ne $null -and (Until 4000 { (Vlc).state -eq 'stopped' }))
+    Check 'Back ends the film' ((Tap 'Back') -and (See 'Home, *' 6000) -ne $null -and (Until 4000 { (Vlc).state -eq 'stopped' }))
     Check 'closing it leads to the shortcuts' ((Tap 'Close TV mode') -and (See 'Elsewhere') -ne $null -and (See 'TV mode') -ne $null)
     [void][Hidden]::Picture("$Shots\pc-window-off.png", 108)
     }
