@@ -12,11 +12,17 @@ An old Android phone as a control deck for a Windows PC. Four screens, and a TV 
 - **Films** - a folder of films (first D:\Movies, else Videos), with the places where VLC left them, sorted into shelves;
   films that belong together are one card.
   One that is still being downloaded has a shelf of its own until all of it is there; samples are left out.
-- **TV mode** - the monitor becomes a TV: a full-screen home page with the films and tiles for Hotstar, Prime Video,
-  Netflix and YouTube, and the phone its remote: what is on the TV, arrows with OK, Back, Home, and a button for each
-  service. The still of the chosen film fills the screen. Films play in VLC. Services are their websites in a
-  full-screen window of their own, larger than on a desk; the arrows move a white frame through them, and the pointer
-  is there for what the arrows miss. The first sign-in needs the PC's keyboard.
+- **TV mode** - the monitor becomes a TV, and the phone its remote. The home page is a shelf in space: what was begun,
+  the services (Hotstar, Prime Video, Netflix, YouTube), what is new, film sets and all films; up and down change the
+  shelf, left and right move along it. OK opens a film's page, Play starts it at once. Films play in VLC, and the phone
+  then has a time line, volume, subtitles with their timing, and audio. Services are their websites in a full-screen
+  window of their own, larger than on a desk; the arrows move a white frame through them. The remote has three ways:
+  arrows, a touchpad, and pointing with the phone. OK on a text box brings the phone's keyboard, for searches and the
+  first sign-in.
+
+While something plays it is on the phone's **lock screen** too, with pause, ten seconds back or on, and the phone's volume
+keys. It goes ten minutes after a pause, or when the app is closed. On a charger the phone goes **dark** after a minute
+and a half without a touch, and shows only the time and what plays.
 
 - `pc/` – the PC program, Rust. Build: `cargo build --release` in `pc`.
 - `phone/` – the phone app, plain Java, Android 9 or newer. Build: `phone/build.ps1`.
@@ -33,7 +39,7 @@ with its settings, its firewall rule and its change to VLC.
 - `test/on-phone.ps1` – runs the shrunk app code on a phone with USB debugging on: reading the picture and pairing.
 - `test/ui.ps1` – uses the app on a phone like a hand would: taps, drags, swipes, turning. Build the test copy first
   with `phone/build.ps1 -Preview`. `-Only panels` runs one part, `-NoTabs` leaves out Edge, `-Pictures` keeps pictures
-  of the screens. All of it takes about two minutes. It can run beside `desk.ps1`, but not beside `run.ps1`.
+  of the screens. All of it takes a few minutes. It can run beside `desk.ps1`, but not beside `run.ps1`.
 - `.tools/` – Java and Google's Android tools, used only by this project. Not in git.
 
 ## Shortcuts
@@ -55,9 +61,14 @@ from the browser's address bar, kept only in memory, and never leaves the PC.
   The phone keeps its key encrypted with a key that stays in Android's key store.
 - `hub.rs` (players), `desk.rs` (apps, windows, tabs, shortcuts) and `films.rs` hold every action a phone may do.
   Apps, windows, tabs, shortcuts and films are named only by an id from the last list the PC sent. Commands, file
-  names, web addresses and free text are not among them.
+  names and web addresses are not among them.
+- Text from the phone (`tv.rs`, `typed`) goes into one place only: the text box that is chosen in the service open in TV
+  mode, never to Windows or another program. The PC gives each box a number, and text for another number is dropped, as
+  is text longer than 200 letters or with control characters. It is not kept, logged or sent on; the PC tells the phone
+  what stands in a search box, never what stands in any other. The phone's keyboard is asked not to learn from it, and
+  the screen cannot be recorded while a password is typed.
 - The magic remote (`hand.rs`) can click anything, so it is off until it is switched on in the PC program's window, and
-  off again after "Forget phones". It has no text and no key but Ctrl while it zooms, and Windows keeps it out of its administrator questions.
+  off again after "Forget phones". It has no key but Ctrl while it zooms, and Windows keeps it out of its administrator questions.
 - The phone can lock the PC but not unlock it. That would need the Windows password kept here, and the phone would be
   the key to everything.
 - Only the user of the PC writes shortcuts (`tiles.rs`). Only https:// addresses are opened, and the phone never gets them.
@@ -65,12 +76,13 @@ from the browser's address bar, kept only in memory, and never leaves the PC.
 - Pictures of windows (`shots.rs`) are taken only while the phone shows that screen, are never written to a file by Red
   Deck, and leave the phone's memory with that screen. There are none of private windows, of browsers whose private
   windows cannot be told apart (all but Edge and Chrome), or of programs that forbid recording their window.
-- TV mode (`tv.rs`) runs in the browser part of Windows (WebView2) and opens no port. The phone sends one of twelve keys, or the place of a
-  service in a fixed list.
+- TV mode (`tv.rs`) runs in the browser part of Windows (WebView2) and opens no port. The phone sends one of twelve keys, a
+  volume from 0 to 100, the place of a service in a fixed list, or text as above.
   The home page comes out of the program itself and can load nothing else; it names films by their id and services by
   their place in a fixed list. Services see none of that: they get no messages, downloads, windows, camera or place,
   only encrypted pages, and a folder for sign-ins apart from the browser (`%LOCALAPPDATA%\Red Deck\tv`). The script
-  for the arrows (`tv/arrows.js`) sends nothing anywhere; of its answer only a place to click and four keys count.
+  for the arrows (`tv/arrows.js`) sends nothing anywhere; of its answer only a place to click, a few keys and
+  the kind of a chosen text box count.
 - Without the firewall rule the program listens only on this PC itself (enough for a USB cable).
   "Allow on Wi-Fi" adds a rule for this one program file and devices on the same network.
 - VLC's remote control is bound to this PC and has a random password. The settings from before are
@@ -81,9 +93,11 @@ from the browser's address bar, kept only in memory, and never leaves the PC.
 - TV mode shows a service only once its page has drawn something; until then its colour covers for it. The service that
   was left last sleeps, muted, so that it is there again at once. It is closed when less than 400 MB of memory are free,
   after 15 minutes, or when another one is opened.
-- The TV's home page paints the large picture and the shade over it into one layer and moves everything else by itself, so
-  that weak graphics keep up at 2560 × 1440. Rows of films are made only when they come near.
-- While the phone shows a remote it asks Android to keep its Wi-Fi from resting between two presses.
+- The TV's home page paints the light behind the shelf and the shade over it into one layer and only ever moves or fades
+  what lies on it, so that weak graphics keep up at 2560 × 1440. Only the seven cards near the front exist.
+- While the phone shows a remote it asks Android to keep its Wi-Fi from resting between two presses. For the lock
+  screen (`OnAir.java`) the link is kept while the app is not seen, but only while something plays or was paused less
+  than ten minutes ago; else nothing of the app runs once it is left.
 - VLC is linked by itself: the program turns on VLC's own web interface in its settings file. A VLC that was open
   before that has only play, previous, next and volume until it is started again.
 - TV mode goes to a monitor beside the laptop's own screen if there is one. Its browser part runs only while it is open,

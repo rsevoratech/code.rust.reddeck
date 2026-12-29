@@ -22,7 +22,9 @@ use webview2_com::{
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
+use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess};
@@ -49,12 +51,13 @@ const ACROSS: f64 = 1536.0;
 
 const CLASS: PCWSTR = w!("RedDeckTv");
 const WAKE: u32 = WM_APP + 1;
-/// Timers: how the service's page is doing, the film list after VLC wrote down where it was, a picture for a test, and
-/// whether the service that was left may still wait.
+/// Timers: how the service's page is doing, the film list after VLC wrote down where it was, a picture for a test,
+/// whether the service that was left may still wait, and how loud the PC is.
 const LOOK: usize = 1;
 const AGAIN: usize = 2;
 const SHOT: usize = 3;
 const KEEP: usize = 4;
+const LOUD: usize = 5;
 /// A service is covered until its page has something to show, but no longer than this.
 const COVERED: Duration = Duration::from_secs(12);
 
@@ -71,6 +74,8 @@ pub enum Key {
     Play,
     Louder,
     Quieter,
+    /// The volume of the PC, 0 to 100.
+    Loud(u8),
     Open,
     Close,
     /// A service, by its place in the list.
@@ -94,6 +99,7 @@ impl Key {
             "play" => Key::Play,
             "louder" => Key::Louder,
             "quieter" => Key::Quieter,
+            "vol" => Key::Loud(v["v"].as_u64().filter(|n| *n <= 100)? as u8),
             "open" => Key::Open,
             "close" => Key::Close,
             _ => return None,
@@ -115,10 +121,26 @@ impl Key {
 
 pub enum Msg {
     Key(Key),
+    /// What stands in the text box of the service now, and that it is finished; both name the box they are for.
+    Text(u64, String),
+    Enter(u64),
     /// Something from the film list, in the words the phone gets too.
     Line(String),
     /// The film VLC has open, and whether it plays; None when it is closed or came to its end.
     Vlc(Option<(String, bool)>),
+}
+
+/// The longest text a phone may send.
+const LONG: usize = 200;
+
+/// Text from a phone. It goes into a text box of the service on the TV and nowhere else, and is not written down.
+pub fn typed(v: &Value) -> Option<Msg> {
+    let n = v["n"].as_u64()?;
+    match v["s"].as_str() {
+        Some(s) if s.chars().count() <= LONG && !s.chars().any(char::is_control) => Some(Msg::Text(n, s.into())),
+        None if v["a"] == "enter" => Some(Msg::Enter(n)),
+        _ => None,
+    }
 }
 
 /// What the other parts of the program know of TV mode.
@@ -146,6 +168,15 @@ impl Tv {
             return;
         }
         let mut t = self.todo.lock().unwrap();
+        // While somebody types quickly, or drags the volume, only the newest matters.
+        let newer = match (t.last(), &m) {
+            (Some(Msg::Text(a, _)), Msg::Text(b, _)) => a == b,
+            (Some(Msg::Key(Key::Loud(_))), Msg::Key(Key::Loud(_))) => true,
+            _ => false,
+        };
+        if newer {
+            t.pop();
+        }
         if t.len() < 200 {
             t.push(m);
         }
@@ -253,6 +284,15 @@ enum On {
     Site(usize),
 }
 
+/// The text box that is chosen in the service: its number, its kind and what it asks for; of a search also the text.
+#[derive(Clone, PartialEq)]
+struct Field {
+    n: u64,
+    kind: &'static str,
+    hint: String,
+    text: String,
+}
+
 #[derive(Clone, PartialEq)]
 enum At {
     Home,
@@ -276,6 +316,9 @@ struct Screen {
     plays: bool,
     /// The page a video was made to fill the screen on, so that it is done once only.
     filled: String,
+    field: Option<Field>,
+    /// How loud the PC is, 0 to 100; None without a loudspeaker.
+    loud: Option<u8>,
     browser: Option<HANDLE>,
     /// A film that was left before VLC had it open; it must not come up later.
     dropped: Option<(String, Instant)>,
@@ -312,13 +355,14 @@ fn run(app: &Arc<App>) -> windows::core::Result<()> {
         RegisterClassExW(&class); // the second time it is there already
         let r = monitor();
         let h = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, w!("Red Deck TV"), WS_POPUP | WS_CLIPCHILDREN, r.left, r.top, r.right - r.left, r.bottom - r.top, None, None, Some(inst), None)?;
-        S.set(Some(Screen { app: app.clone(), wnd: h, env: None, home: None, site: None, shown: false, asked: Instant::now(), kept: None, on: On::Nothing, at: At::Home, plays: false, filled: String::new(), browser: None, dropped: None }));
+        S.set(Some(Screen { app: app.clone(), wnd: h, env: None, home: None, site: None, shown: false, asked: Instant::now(), kept: None, on: On::Nothing, at: At::Home, plays: false, filled: String::new(), field: None, loud: loud(), browser: None, dropped: None }));
         let _ = ShowWindow(h, SW_SHOW);
         crate::desk::front(h);
         app.tv.wnd.store(h.0 as isize, SeqCst);
         if crate::test_arg("--tv-shot").is_some() {
             SetTimer(Some(h), SHOT, 700, None);
         }
+        SetTimer(Some(h), LOUD, 1500, None);
         tell_phones();
         let dir = wide(&app.dir.join("tv").to_string_lossy());
         let made = CreateCoreWebView2EnvironmentWithOptions(None, PCWSTR(dir.as_ptr()), None, &CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
@@ -644,7 +688,7 @@ fn uncover() {
 /// Opens a service. The home page covers for it until there is something to see.
 fn site(n: usize) {
     let Some((h, Some(env), kept)) = with(|s| {
-        (s.at, s.filled, s.plays, s.shown, s.asked) = (At::Site(n), String::new(), false, false, Instant::now());
+        (s.at, s.filled, s.field, s.plays, s.shown, s.asked) = (At::Site(n), String::new(), None, false, false, Instant::now());
         (s.wnd, s.env.clone(), s.kept.take())
     }) else {
         return;
@@ -767,7 +811,7 @@ fn keep(h: HWND, n: usize, v: View) {
 /// Back to the home page, from wherever it is. With `next` it only covers for the service that comes now.
 fn go_home(next: Option<usize>) {
     let Some((app, h, was, site, shown, home)) = with(|s| {
-        s.plays = false;
+        (s.plays, s.field) = (false, None);
         let was = std::mem::replace(&mut s.at, At::Home);
         if let At::Film(id, _, from, false) = &was {
             s.dropped = Some((id.clone(), *from));
@@ -838,7 +882,8 @@ fn tell_phones() {
             At::Film(id, t, _, seen) => ("film", !seen, (t.as_str(), Some(id), None)),
         };
         let apps: Vec<_> = SERVICES.iter().map(|s| json!([s.0, s.2])).collect();
-        (s.app.clone(), json!({"t": "tv", "on": true, "at": at, "name": name, "play": s.plays, "busy": busy, "film": film, "n": n, "apps": apps}))
+        let field = s.field.as_ref().map(|f| json!({"n": f.n, "kind": f.kind, "hint": f.hint, "text": f.text}));
+        (s.app.clone(), json!({"t": "tv", "on": true, "at": at, "name": name, "play": s.plays, "busy": busy, "film": film, "n": n, "apps": apps, "box": field, "vol": s.loud}))
     }) else {
         return;
     };
@@ -889,7 +934,21 @@ fn act(m: Msg) {
                 crate::desk::front(h);
             }
         }
+        Msg::Text(n, s) => {
+            if let Some(v) = field(&at, site, shown, n) {
+                script(&v, "type", &format!("window.__redDeck?window.__redDeck('type',{n},{}):{{}}", json!(s)));
+            }
+        }
+        Msg::Enter(n) => {
+            if let Some(v) = field(&at, site, shown, n) {
+                script(&v, "enter", &format!("window.__redDeck?window.__redDeck('enter',{n}):{{}}"));
+            }
+        }
         Msg::Key(k @ (Key::Louder | Key::Quieter)) => volume(k),
+        Msg::Key(Key::Loud(n)) => {
+            set_loud(n);
+            hear();
+        }
         Msg::Key(Key::Site(n)) => {
             if at != At::Site(n) {
                 go_home(Some(n));
@@ -921,6 +980,48 @@ fn act(m: Msg) {
     }
 }
 
+/// How loud Windows is. The loudspeaker is asked for each time, as it may be another one by now.
+fn speaker() -> windows::core::Result<IAudioEndpointVolume> {
+    unsafe {
+        let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        all.GetDefaultAudioEndpoint(eRender, eConsole)?.Activate(CLSCTX_ALL, None)
+    }
+}
+
+/// A test must not touch the volume of the PC; there it is only a number.
+static PRETEND: AtomicIsize = AtomicIsize::new(40);
+
+fn loud() -> Option<u8> {
+    if crate::test_arg("--hand").is_some() {
+        return Some(PRETEND.load(SeqCst) as u8);
+    }
+    let s = speaker().ok()?;
+    unsafe { Some(if s.GetMute().ok()?.as_bool() { 0 } else { (s.GetMasterVolumeLevelScalar().ok()? * 100.0).round() as u8 }) }
+}
+
+fn set_loud(n: u8) {
+    if let Some(f) = crate::test_arg("--hand") {
+        use std::io::Write;
+        PRETEND.store(n as isize, SeqCst);
+        let _ = std::fs::OpenOptions::new().create(true).append(true).open(f).and_then(|mut f| writeln!(f, "Loud({n})"));
+        return;
+    }
+    if let Ok(s) = speaker() {
+        unsafe {
+            let _ = s.SetMasterVolumeLevelScalar(n as f32 / 100.0, std::ptr::null());
+            let _ = s.SetMute(n == 0, std::ptr::null());
+        }
+    }
+}
+
+/// Tells the phones when it is louder or quieter than before.
+fn hear() {
+    let now = loud();
+    if with(|s| std::mem::replace(&mut s.loud, now) != now) == Some(true) {
+        tell_phones();
+    }
+}
+
 /// The same as the volume keys of a keyboard: Windows shows how loud it is by itself.
 fn volume(k: Key) {
     if let Some(f) = crate::test_arg("--hand") {
@@ -933,9 +1034,19 @@ fn volume(k: Key) {
     unsafe { SendInput(&[one(KEYBD_EVENT_FLAGS(0)), one(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32) };
 }
 
+/// The page text may go to: a service that is on the screen, with the box the phone typed for still chosen.
+fn field(at: &At, site: Option<View>, shown: bool, n: u64) -> Option<View> {
+    let same = with(|s| s.field.as_ref().is_some_and(|f| f.n == n)).unwrap_or(false);
+    site.filter(|_| shown && same && matches!(at, At::Site(_)))
+}
+
 /// Lets our script in the service's page answer to a key, and does what only the PC can: a real click or key press.
 fn ask(v: &View, k: &'static str) {
-    let js = wide(&format!("window.__redDeck?window.__redDeck('{k}'):{{}}"));
+    script(v, k, &format!("window.__redDeck?window.__redDeck('{k}'):{{}}"));
+}
+
+fn script(v: &View, k: &'static str, js: &str) {
+    let js = wide(js);
     let w = v.clone();
     let done = ExecuteScriptCompletedHandler::create(Box::new(move |_, s| {
         if let Ok(a) = serde_json::from_str::<Value>(&s) {
@@ -962,7 +1073,12 @@ fn answered(v: &View, k: &str, a: &Value) {
             return;
         }
         let plays = a["play"] == true;
-        let new = with(|s| std::mem::replace(&mut s.plays, plays) != plays);
+        let new = with(|s| {
+            let field = read(&a["box"], s.field.as_ref());
+            let same = s.plays == plays && s.field == field;
+            (s.plays, s.field) = (plays, field);
+            !same
+        });
         if new == Some(true) {
             tell_phones();
         }
@@ -979,6 +1095,15 @@ fn answered(v: &View, k: &str, a: &Value) {
     }
     if let Some(e) = a["error"].as_str() {
         log(&format!("script {e}"));
+    }
+    if matches!(k, "ok" | "type" | "enter") {
+        // A box may be chosen now, or another one.
+        if let Some(h) = with(|s| s.wnd) {
+            unsafe { SetTimer(Some(h), LOOK, 200, None) };
+        }
+    }
+    if k == "type" {
+        return log(if a["done"] == true { "typed" } else { "not typed" });
     }
     if let Some((x, y)) = place("tap") {
         log(&format!("tap {x:.0},{y:.0}"));
@@ -999,10 +1124,23 @@ fn answered(v: &View, k: &str, a: &Value) {
     }
 }
 
+/// What the page says of its text box. Only known kinds count, and nothing in it is longer than it has to be.
+fn read(a: &Value, old: Option<&Field>) -> Option<Field> {
+    let n = a["n"].as_u64()?;
+    let kind = ["search", "text", "email", "password", "number"].into_iter().find(|k| a["kind"] == *k)?;
+    // It is told once; what the phone types it knows by itself.
+    if let Some(f) = old.filter(|f| f.n == n && f.kind == kind) {
+        return Some(f.clone());
+    }
+    let s = |k: &str, long: usize| a[k].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(long).collect();
+    Some(Field { n, kind, hint: s("hint", 60), text: if kind == "search" { s("text", LONG) } else { String::new() } })
+}
+
 fn press(v: &View, key: &str) {
     let (code, vk, text) = match key {
         "ArrowLeft" | "ArrowRight" => (key, if key == "ArrowLeft" { 37 } else { 39 }, ""),
         "Escape" => (key, 27, ""),
+        "Enter" => (key, 13, "\r"),
         " " => ("Space", 32, " "),
         "f" => ("KeyF", 70, "f"),
         _ => return,
@@ -1057,10 +1195,13 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 if let Some((Some(v), late)) = with(|s| (s.site.clone(), !s.shown && s.asked.elapsed() > COVERED)) {
                     if late {
                         uncover();
+                    } else if with(|s| s.shown) == Some(true) {
+                        SetTimer(Some(h), LOOK, 1200, None); // after a key it was sooner
                     }
                     ask(&v, "state");
                 }
             }
+            WM_TIMER if wp.0 == LOUD => hear(),
             WM_TIMER if wp.0 == KEEP => {
                 let room = free();
                 match with(|s| (s.kept.take_if(|k| !stays(room, k.since.elapsed())), s.kept.is_some())) {
@@ -1135,6 +1276,38 @@ mod tests {
         assert!(k("https://example.com").is_none() && Key::parse(&json!({})).is_none());
         assert_eq!((k("site0"), k("site3")), (Some(Key::Site(0)), Some(Key::Site(3))));
         assert!(["site", "site4", "site03", "site-1", "site+1", "site99999999999999999999"].iter().all(|a| k(a).is_none()));
+    }
+    #[test]
+    fn volume_stays_within_its_line() {
+        let k = |v: Value| Key::parse(&json!({"a": "vol", "v": v}));
+        assert_eq!((k(json!(0)), k(json!(100))), (Some(Key::Loud(0)), Some(Key::Loud(100))));
+        assert!([json!(101), json!(-1), json!(3.5), json!("9"), Value::Null].into_iter().all(|v| k(v).is_none()));
+    }
+    #[test]
+    fn text_is_short_and_plain() {
+        let t = |v: Value| match typed(&v) {
+            Some(Msg::Text(n, s)) => format!("{n} {s}"),
+            Some(Msg::Enter(n)) => format!("{n} enter"),
+            _ => "none".into(),
+        };
+        assert_eq!(t(json!({"n": 7, "s": "ka\"n'na\u{921}\u{2028}"})), "7 ka\"n'na\u{921}\u{2028}");
+        assert_eq!((t(json!({"n": 7, "s": ""})), t(json!({"n": 7, "a": "enter"}))), ("7 ".into(), "7 enter".into()));
+        assert!(typed(&json!({"n": 7, "s": "x".repeat(LONG)})).is_some());
+        for v in [json!({"n": 7, "s": "x".repeat(LONG + 1)}), json!({"n": 7, "s": "a\nb"}), json!({"n": 7, "s": "\u{1b}"}), json!({"s": "a"}), json!({"n": -1, "s": "a"}), json!({"n": 7, "a": "run"}), json!({"n": 7})] {
+            assert_eq!(t(v), "none");
+        }
+    }
+    #[test]
+    fn a_page_says_little_of_its_box() {
+        let f = |v: Value| read(&v, None);
+        let long = "y".repeat(500);
+        let s = f(json!({"n": 3, "kind": "search", "hint": format!("Films\n{long}"), "text": long})).unwrap();
+        assert_eq!((s.kind, s.hint.len(), s.text.len()), ("search", 60, LONG));
+        assert!(s.hint.starts_with("Filmsy"));
+        assert_eq!(f(json!({"n": 3, "kind": "password", "text": "secret"})).unwrap().text, "");
+        assert!(f(json!({"n": 3, "kind": "file"})).is_none() && f(json!({"kind": "text"})).is_none() && f(Value::Null).is_none());
+        // While it stays the same one the phone is not told what is typed.
+        assert!(read(&json!({"n": 3, "kind": "search", "text": "new"}), Some(&s)) == Some(s));
     }
     #[test]
     fn a_service_waits_only_while_there_is_room() {

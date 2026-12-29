@@ -61,6 +61,10 @@ public final class Probe extends ContentProvider {
 
     /** Two fingers, which Android's own tool cannot do: the middle, how far apart at first and at the end, in pixels. */
     private static void pinch(String[] a) {
+        if (a[0].equals("rest")) { // so that a test need not wait as long as a hand would
+            MainActivity.restAfter = Integer.parseInt(a[1]);
+            return;
+        }
         float x = Float.parseFloat(a[0]), y = Float.parseFloat(a[1]), from = Float.parseFloat(a[2]), to = Float.parseFloat(a[3]);
         long start = SystemClock.uptimeMillis();
         touch(start, MotionEvent.ACTION_DOWN, x, y, from, 1);

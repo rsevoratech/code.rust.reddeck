@@ -253,6 +253,11 @@ fn serve(app: Arc<App>, sock: TcpStream, config: Arc<rustls::ServerConfig>) -> i
                     tv::key(&app, k);
                 }
             }
+            Some("type") => {
+                if let Some(m) = tv::typed(&v) {
+                    app.tv.tell(m);
+                }
+            }
             Some("lock") => {
                 if crate::system::lock() {
                     let _ = app.hub.send(Ev::Hush);

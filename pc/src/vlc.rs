@@ -146,6 +146,8 @@ pub enum Cmd {
     Volume(u8),
     Audio(i64),
     Subs(i64),
+    /// How much later the subtitles come, in milliseconds.
+    Delay(i64),
 }
 
 impl Cmd {
@@ -161,6 +163,7 @@ impl Cmd {
             Cmd::Volume(p) => format!("volume&val={}", p.min(200) as u32 * 256 / 100),
             Cmd::Audio(n) => format!("audio_track&val={n}"),
             Cmd::Subs(n) => format!("subtitle_track&val={n}"),
+            Cmd::Delay(ms) => format!("subdelay&val={}", ms as f64 / 1000.0),
         }
     }
 }
@@ -323,6 +326,10 @@ mod tests {
     fn no_link_without_password() {
         assert!(link("extraintf=http\nhttp-port=8080\n").is_none());
         assert!(link(RC).is_none());
+    }
+    #[test]
+    fn the_delay_is_told_in_seconds() {
+        assert_eq!((Cmd::Delay(-1250).query(), Cmd::Delay(0).query()), ("subdelay&val=-1.25".into(), "subdelay&val=0".into()));
     }
     #[test]
     fn tracks_from_status() {

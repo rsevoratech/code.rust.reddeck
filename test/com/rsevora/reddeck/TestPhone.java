@@ -176,10 +176,15 @@ public final class TestPhone {
             p.link.send("vlc", "audio", n);
             check("audio track is chosen", p.until("vlc", 3000, x -> x.optInt("audioOn", -9) == n) >= 0);
         }
+        for (int ms : new int[] {500, -1250, 0}) {
+            p.link.send("vlc", "delay", ms);
+            check("subtitles " + ms + " ms later", p.until("vlc", 3000, x -> x.optInt("delay", -9) == ms) >= 0);
+        }
+        p.link.send("vlc", "delay", 90000);
         p.link.send("vlc", "run", "calc.exe");
         p.link.send("vlc", "vol", 5000);
         p.link.send("nobody", "toggle", null);
-        check("unknown wishes change nothing", p.until("vlc", 1500, x -> x.optInt("vol") != 100) < 0);
+        check("unknown wishes change nothing", p.until("vlc", 1500, x -> x.optInt("vol") != 100 || x.optInt("delay", -9) != 0) < 0);
         System.out.println("      covers received: " + p.art);
 
         films(p);

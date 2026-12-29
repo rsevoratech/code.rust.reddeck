@@ -2,7 +2,6 @@ package com.rsevora.reddeck;
 
 import android.annotation.SuppressLint;
 import android.content.res.ColorStateList;
-import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
@@ -18,22 +17,30 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * The remote of TV mode: what is on the TV, arrows with OK in their middle, four keys and the services. The PC decides
- * what a key does where it is.
+ * The remote of TV mode: what is on the TV; arrows, a touchpad or the phone itself as a pointer; four keys, how loud the
+ * PC is, and the services. The PC decides what a key does where it is. While a film plays there a remote of its own takes the place, and for a text box a keyboard.
  */
 final class TvScreen {
     final FrameLayout view;
     private final MainActivity app;
     private final Ui ui;
-    private final Cover picture, line;
     private final TextView title, under;
-    private final ImageView play, pointer;
-    private final FrameLayout arrows;
-    private final View slide;
+    private final ImageView play, keyboard;
+    private final View main;
+    /** The three ways to move about, each with its word, and which of them is chosen. */
+    static final int ARROWS = 0, TOUCH = 1, POINT = 2;
+    private final View[] ways = new View[3];
+    private final TextView[] words = new TextView[3];
+    private int way = ARROWS;
+    private final PointPad pad;
+    private final Loudness loud;
+    private final FilmRemote movie;
+    private final Typing typing;
     private final TextView[] apps = new TextView[4];
     /** The film that is open or chosen on the TV, or null. */
     private String film;
     private boolean open;
+    private JSONObject last;
     /** How long an arrow is held before it repeats, how soon it does then, and how much sooner each time. */
     private static final int HELD = 350, EVERY = 150, LEAST = 75, SOONER = 12;
 
@@ -41,38 +48,48 @@ final class TvScreen {
         this.app = app;
         this.ui = ui;
         view = new FrameLayout(app);
+        view.setClipChildren(false);
 
-        FrameLayout card = new FrameLayout(app);
-        picture = new Cover(app, ui.dp(28), false);
-        card.addView(picture, Ui.fill());
-        GradientDrawable dark = new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[] {0xeb0c0809, 0x8c0c0809, 0x330c0809});
-        dark.setCornerRadius(ui.dp(28));
-        View shade = new View(app);
-        shade.setBackground(dark);
-        card.addView(shade, Ui.fill());
-        title = ui.text("", 23, Ui.INK, ui.strong, 1);
-        under = ui.text("", 15, 0xffeadeda, ui.normal, 1);
-        line = new Cover(app, 0, false);
-        LinearLayout words = ui.column();
-        words.addView(title);
-        words.addView(under, ui.margins(ui.box(-1, -2), 0, 4, 0, 0));
-        words.addView(line, ui.margins(ui.box(-1, 4), 0, 10, 0, 0));
-        card.addView(words, ui.margins(new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM), 20, 0, 20, 16));
-        View hide = ui.button(R.drawable.ic_chevron, "Hide this remote", 48, 26, 0x990c0809, Ui.INK, v -> app.leaveTv());
+        title = ui.text("", 21, Ui.INK, ui.strong, 1);
+        under = ui.text("", 15, Ui.SOFT, ui.normal, 1);
+        title.setGravity(Gravity.CENTER);
+        under.setGravity(Gravity.CENTER);
+        LinearLayout head = ui.row(), name = ui.column();
+        View hide = ui.button(R.drawable.ic_chevron, "Hide this remote", 48, 26, Ui.GLASS, Ui.INK, v -> app.leaveTv());
         hide.setRotation(180);
-        card.addView(hide, ui.margins(new FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.TOP | Gravity.START), 12, 12, 0, 0));
-        card.addView(ui.button(R.drawable.ic_power, "Close TV mode", 48, 22, 0x990c0809, Ui.RED, v -> app.tv("close")),
-                ui.margins(new FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.TOP | Gravity.END), 0, 12, 12, 0));
+        head.addView(hide, ui.box(48, 48));
+        name.addView(title, ui.box(-1, -2));
+        name.addView(under, ui.margins(ui.box(-1, -2), 0, 3, 0, 0));
+        head.addView(name, ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 12, 0, 12, 0));
+        head.addView(ui.button(R.drawable.ic_power, "Close TV mode", 48, 23, Ui.GLASS, Ui.RED, v -> app.tv("close")), ui.box(48, 48));
 
-        pointer = key(R.drawable.ic_pointer, "Pointer");
-        pointer.setOnClickListener(v -> pointer(slideHidden()));
+        LinearLayout three = ui.row();
+        three.setBackground(ui.round(Ui.RAISED, 30));
+        int in = ui.dp(5);
+        three.setPadding(in, in, in, in);
+        String[] names = {"Arrows", "Touchpad", "Point"};
+        for (int i = 0; i < 3; i++) {
+            int n = i;
+            TextView t = words[i] = ui.text(names[i], 16, Ui.INK, ui.medium, 1);
+            t.setGravity(Gravity.CENTER);
+            ui.press(t, 0, 25, names[i], v -> way(n));
+            three.addView(t, ui.margins(new LinearLayout.LayoutParams(0, -1, 1), i == 0 ? 0 : 4, 0, 0, 0));
+        }
+
         play = key(R.drawable.ic_play, "Play");
-        ImageView[] keys = {key(R.drawable.ic_back, "Back"), key(R.drawable.ic_home, "Home"), pointer, play};
+        keyboard = key(R.drawable.ic_keyboard, "Type on the TV");
+        ImageView[] keys = {key(R.drawable.ic_back, "Back"), key(R.drawable.ic_home, "Home"), play, keyboard};
         now(keys[0], "back", false);
         now(keys[1], "home", false);
         now(play, "play", false);
+        keyboard.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            type();
+        });
         LinearLayout four = ui.row();
         for (int i = 0; i < 4; i++) four.addView(keys[i], ui.margins(new LinearLayout.LayoutParams(0, -1, 1), i == 0 ? 0 : 5, 0, i == 3 ? 0 : 5, 0));
+
+        loud = new Loudness(ui, true, app::loud);
 
         LinearLayout sites = ui.column();
         for (int r = 0; r < 2; r++) {
@@ -81,43 +98,79 @@ final class TvScreen {
                 int n = r * 2 + i;
                 TextView t = apps[n] = ui.text("", 16, Color.WHITE, ui.strong, 1);
                 t.setGravity(Gravity.CENTER);
-                ui.press(t, Ui.GLASS, 20, "", v -> app.tv("site" + n));
+                ui.press(t, Ui.GLASS, 19, "", v -> app.tv("site" + n));
                 row.addView(t, ui.margins(new LinearLayout.LayoutParams(0, -1, 1), i == 0 ? 0 : 5, 0, i == 0 ? 5 : 0, 0));
             }
-            sites.addView(row, ui.margins(ui.box(-1, wide ? 46 : 52), 0, r == 0 ? 0 : 10, 0, 0));
+            sites.addView(row, ui.margins(ui.box(-1, wide ? 42 : 50), 0, r == 0 ? 0 : wide ? 8 : 10, 0, 0));
         }
 
-        int size = wide ? 304 : 290;
+        int size = wide ? 304 : 276;
         FrameLayout middle = new FrameLayout(app);
-        arrows = pad(size);
-        slide = slide(size);
-        middle.addView(arrows, Ui.fill());
-        middle.addView(slide, Ui.fill());
-        Ui.show(slide, false);
+        pad = new PointPad(app, ui, true);
+        ways[ARROWS] = pad(size);
+        ways[TOUCH] = slide();
+        ways[POINT] = point();
+        for (View v : ways) middle.addView(v, v == ways[ARROWS] ? new FrameLayout.LayoutParams(ui.dp(size), ui.dp(size), Gravity.CENTER) : Ui.fill());
+        way(ARROWS);
 
         if (wide) {
             LinearLayout l = ui.row(), side = ui.column();
             l.setPadding(ui.dp(32), ui.dp(14), ui.dp(32), ui.dp(14));
-            FrameLayout left = new FrameLayout(app);
-            left.addView(middle, new FrameLayout.LayoutParams(ui.dp(size), ui.dp(size), Gravity.CENTER));
-            l.addView(left, new LinearLayout.LayoutParams(0, -1, 1));
-            side.addView(card, new LinearLayout.LayoutParams(-1, 0, 1));
-            side.addView(four, ui.margins(ui.box(-1, 60), 0, 12, 0, 12));
-            side.addView(sites);
+            l.addView(middle, new LinearLayout.LayoutParams(0, -1, 1));
+            spread(side, new View[] {head, three, four, loud.view, sites}, new int[] {48, 46, 50, 36, -2});
             l.addView(side, ui.margins(new LinearLayout.LayoutParams(0, -1, 1), 24, 0, 0, 0));
-            view.addView(l, Ui.fill());
+            view.addView(main = l, Ui.fill());
         } else {
             LinearLayout l = ui.column();
-            l.setGravity(Gravity.CENTER_HORIZONTAL);
-            l.setPadding(ui.dp(20), ui.dp(10), ui.dp(20), ui.dp(22));
-            l.addView(card, ui.box(-1, 176));
-            l.addView(new View(app), new LinearLayout.LayoutParams(1, 0, 1));
-            l.addView(middle, ui.box(size, size));
-            l.addView(new View(app), new LinearLayout.LayoutParams(1, 0, 1));
-            l.addView(four, ui.box(-1, 66));
-            l.addView(sites, ui.margins(ui.box(-1, -2), 0, 10, 0, 0));
-            view.addView(l, Ui.fill());
+            l.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(22));
+            spread(l, new View[] {head, three, middle, four, loud.view, sites}, new int[] {48, 60, size, 62, 44, -2});
+            view.addView(main = l, Ui.fill());
         }
+        movie = new FilmRemote(app, ui, wide);
+        view.addView(movie.view, Ui.fill());
+        typing = new Typing(app, ui, wide);
+        view.addView(typing.view, Ui.fill());
+    }
+
+    /** One under the other, with the same room between them. */
+    private void spread(LinearLayout l, View[] parts, int[] high) {
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) l.addView(new View(app), new LinearLayout.LayoutParams(1, 0, 1));
+            l.addView(parts[i], ui.box(-1, high[i]));
+        }
+    }
+
+    /** The box is still chosen on the TV, and the phone went back to the arrows. */
+    private void type() {
+        if (!typing.waits()) {
+            app.toast("Choose a text box on the TV first", R.drawable.ic_keyboard);
+            return;
+        }
+        typing.again();
+        set(last);
+    }
+
+    /** Leaves the keyboard for the arrows; false when it was not there. */
+    boolean arrows() {
+        if (!typing.open()) return false;
+        typing.leave();
+        set(last);
+        return true;
+    }
+
+    void from(TvScreen old) {
+        typing.from(old.typing);
+        way(old.way);
+    }
+
+    /** How wide the system's bars are; a film's picture reaches behind them. */
+    void edges(int left, int top, int bottom) {
+        movie.edges(left, top, bottom);
+    }
+
+    /** The player of the film that is open on the TV, or null. */
+    JSONObject film() {
+        return open ? app.playing(film) : null;
     }
 
     private ImageView key(int icon, String name) {
@@ -158,36 +211,65 @@ final class TvScreen {
         return g;
     }
 
-    /** In place of the arrows: a finger that slides moves the PC's pointer, a tap clicks, two fingers scroll. */
+    /** A finger that slides moves the PC's pointer, a tap clicks, two fingers scroll. */
     @SuppressLint("ClickableViewAccessibility")
-    private View slide(int size) {
+    private View slide() {
         FrameLayout p = new FrameLayout(app);
+        GradientDrawable g = ui.round(0xff251b1d, 40);
+        g.setStroke(ui.dp(1), 0xff3d3032);
         View ground = new View(app);
-        ground.setBackground(ground(size));
+        ground.setBackground(g);
         ground.setContentDescription("Slide to move the pointer");
         ground.setOnTouchListener(new Finger());
         p.addView(ground, Ui.fill());
-        LinearLayout words = ui.column();
-        words.setGravity(Gravity.CENTER_HORIZONTAL);
-        words.addView(ui.text("Slide to move", 18, Ui.INK, ui.strong, 1), ui.box(-2, -2));
-        words.addView(ui.text("Tap to click, two fingers scroll", 14, Ui.SOFT, ui.normal, 1), ui.margins(ui.box(-2, -2), 0, 6, 0, 0));
-        p.addView(words, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        p.addView(ui.button(R.drawable.ic_remote, "Point with the phone", 54, 26, Ui.GLASS, Ui.INK, v -> app.remote()),
-                ui.margins(new FrameLayout.LayoutParams(ui.dp(54), ui.dp(54), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL), 0, 0, 0, 26));
+        LinearLayout l = hint("Slide to move", "Tap to click, two fingers scroll");
+        ImageView i = new ImageView(app);
+        i.setImageResource(R.drawable.ic_pointer);
+        i.setImageTintList(ColorStateList.valueOf(Ui.INK));
+        l.addView(i, 0, ui.margins(ui.box(38, 38), 0, 0, 0, 14));
+        p.addView(l, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         return p;
     }
 
-    private boolean slideHidden() {
-        return slide.getVisibility() != View.VISIBLE;
+    /** The phone itself points, as the magic remote does. */
+    private View point() {
+        FrameLayout p = new FrameLayout(app);
+        p.addView(pad.view, Ui.fill());
+        LinearLayout l = pad.points() ? hint("Hold and point the phone", "Tap to click, pinch to zoom") : hint("Slide to move", "Tap to click, pinch to zoom");
+        pad.hint(l);
+        p.addView(l, ui.margins(new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL), 0, 0, 0, 22));
+        return p;
     }
 
-    private void pointer(boolean on) {
-        if (on && !app.mayPoint()) return;
-        Ui.show(slide, on);
-        Ui.show(arrows, !on);
-        pointer.setSelected(on);
-        Ui.color(pointer, on ? Ui.INK : Ui.GLASS);
-        tint();
+    private LinearLayout hint(String what, String how) {
+        LinearLayout l = ui.column();
+        l.setGravity(Gravity.CENTER_HORIZONTAL);
+        l.addView(ui.text(what, 18, Ui.INK, ui.strong, 1), ui.box(-2, -2));
+        l.addView(ui.text(how, 14, Ui.SOFT, ui.normal, 1), ui.margins(ui.box(-2, -2), 0, 6, 0, 0));
+        return l;
+    }
+
+    /** Arrows, touchpad or pointing. The last two only where the PC allows its pointer to be moved. */
+    void way(int to) {
+        if (to != ARROWS && !app.mayPoint()) return;
+        way = to;
+        for (int i = 0; i < 3; i++) {
+            Ui.show(ways[i], i == to);
+            Ui.color(words[i], i == to ? Ui.INK : 0);
+            words[i].setTextColor(i == to ? Ui.ON_LIGHT : Ui.INK);
+            words[i].setSelected(i == to);
+        }
+        app.pointing();
+    }
+
+    /** Whether the phone is being pointed with; it must not turn its screen then. */
+    boolean points() {
+        return way == POINT && main.getVisibility() == View.VISIBLE && !typing.open();
+    }
+
+    /** The sensors only run while they are used. */
+    void aim(boolean on) {
+        pad.shown(on);
     }
 
     private final class Finger implements View.OnTouchListener {
@@ -295,9 +377,10 @@ final class TvScreen {
 
     /**
      * What the PC said last: {"on", "at": home, site or film, "busy": on its way, "name", "play", "film": its id, "n":
-     * the service's place in "apps", which are names with colours}; null before it said anything.
+     * the service's place in "apps", which are names with colours, "box": the text box that is chosen}; null before it said anything.
      */
     void set(JSONObject m) {
+        last = m;
         boolean on = m != null && m.optBoolean("on"), plays = on && m.optBoolean("play"), busy = on && m.optBoolean("busy");
         String at = on ? m.optString("at") : "";
         JSONArray all = on ? m.optJSONArray("apps") : null;
@@ -312,34 +395,31 @@ final class TvScreen {
         film = on && !m.isNull("film") ? m.optString("film") : null;
         open = at.equals("film");
         JSONArray service = all == null || m.isNull("n") ? null : all.optJSONArray(m.optInt("n"));
-        Bitmap b = film == null ? null : app.picture(film);
-        picture.plain(service != null ? color(service.optString(1)) : Ui.RAISED);
-        picture.set(b, null, null);
-        picture.invalidate();
         JSONObject f = film == null ? null : app.film(film);
         title.setText(!on ? "TV mode" : m.optString("name"));
         under.setText(!on ? "Starting on the PC" : at.equals("home") ? service != null ? "Home, app" : f == null ? "On the TV" : "Home, " + about(f)
-                : busy ? at.equals("film") ? "Starting" : "Opening" : plays ? "Playing on the TV" : open ? "Paused" : "On the TV");
+                : busy ? "Opening" : plays ? "Playing on the TV" : "On the TV");
         play.setImageResource(plays ? R.drawable.ic_pause : R.drawable.ic_play);
         play.setContentDescription(plays ? "Pause" : "Play");
-        long dur = f == null ? 0 : f.optLong("dur");
-        line.setVisibility(film != null && (open || dur > 0 && f.optLong("at") > 0) ? View.VISIBLE : View.INVISIBLE);
-        if (dur > 0) line.line(f.optLong("at") / (float) dur);
-        tick();
-        // A film has no use for the pointer, and a PC whose magic remote is off gives none.
-        if ((open || !on) && !slideHidden()) pointer(false);
-        tint();
-    }
-
-    private void tint() {
-        boolean use = Boolean.TRUE.equals(app.hasRemote()) && !open;
-        pointer.setImageTintList(ColorStateList.valueOf(!slideHidden() ? Ui.ON_LIGHT : use ? Ui.INK : Ui.FAINT));
+        boolean tells = on && !m.isNull("vol");
+        loud.view.setVisibility(tells ? View.VISIBLE : View.INVISIBLE);
+        if (tells) loud.set(m.optInt("vol"), 100);
+        Ui.show(movie.view, open);
+        Ui.show(main, !open);
+        if (open) movie.set(film, m.optString("name"));
+        typing.set(on && app.onTv() ? m.optJSONObject("box") : null, service == null ? "" : service.optString(0));
+        // Bright while there is a box to type in.
+        keyboard.setImageTintList(ColorStateList.valueOf(typing.waits() ? Ui.INK : Ui.FAINT));
+        // A PC whose magic remote was switched off has no pointer to move.
+        boolean may = Boolean.TRUE.equals(app.hasRemote());
+        if (!may && way != ARROWS) way(ARROWS);
+        for (int i = TOUCH; i <= POINT; i++) words[i].setAlpha(may ? 1 : .5f);
+        app.pointing();
     }
 
     /** How far the film is that plays now. */
     void tick() {
-        JSONObject p = open ? app.playing(film) : null;
-        if (p != null && p.optLong("dur") > 0) line.line(app.position(p) / (float) p.optLong("dur"));
+        if (open) movie.tick();
     }
 
     private static String about(JSONObject f) {

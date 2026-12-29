@@ -102,7 +102,7 @@ public final class MainActivity extends Activity {
     private final Set<String> asked = new HashSet<>();
     private final Map<String, String> tried = new LinkedHashMap<>();
     private long stateAt;
-    private boolean connected, wide;
+    private boolean connected, wide, held;
     /** While a finger is down nothing is moved under it; what comes from the PC waits until it is up. */
     private boolean touching, waits;
     /** What the PC said last about films and apps; shown again after the phone is turned. */
@@ -118,11 +118,35 @@ public final class MainActivity extends Activity {
             // On a charger it is a deck and stays lit; on battery the phone sleeps as usual.
             if (i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0) {
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (!plugged) {
+                    plugged = true;
+                    touched();
+                }
             } else {
+                plugged = false;
+                rest(false);
+                touched();
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             }
         }
     };
+
+    /** Whether the app can be seen. */
+    private boolean seen;
+    /** Pressed on the lock screen while the link was away; done if it is back soon. */
+    private Runnable later;
+    private long laterAt;
+    /** How long what is paused stays on the lock screen, and how long a PC that went away is waited for there. */
+    private static final int PAUSED = 10 * 60_000, GONE = 2 * 60_000, OVER = 15_000;
+    private boolean ends, wanted;
+    private final Runnable end = this::over;
+
+    /** How long nobody touches a phone on its charger before it goes dark. */
+    static int restAfter = 90_000;
+    private Rest rest;
+    /** woken: the finger that woke it is still down. */
+    private boolean plugged, woken;
+    private final Runnable sleep = () -> rest(true);
 
     private int looked;
     private long backAt;
@@ -130,12 +154,13 @@ public final class MainActivity extends Activity {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
+            main.postDelayed(this, 500);
+            if (rest != null) return; // it looks after itself
             if (screen == PLAYING && playing != null) playing.tick(current());
             if (screen == TILES && tiles != null) tiles.tick(current());
             if (screen == TV && tv != null) tv.tick();
             if (screen == DESK && desk != null) desk.look();
             if ((screen == DESK || screen == TILES) && link != null && ++looked % (screen == DESK ? 5 : 10) == 0) link.desk(desk.tag());
-            main.postDelayed(this, 500);
         }
     };
 
@@ -167,25 +192,185 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        seen = true;
         registerReceiver(power, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        if (pc != null) connect();
+        touched();
+        ends(-1);
+        OnAir.awake(false);
+        if (pc == null) return;
+        if (link == null || !connected) connect();
+        else { // it was kept for the lock screen
+            main.post(tick);
+            link.films();
+            link.desk("");
+            refresh();
+        }
     }
 
     @Override
     protected void onStop() {
         super.onStop();
+        seen = false;
         touching = false;
+        rest(false);
+        main.removeCallbacks(sleep);
         if (remote != null) remote.shown(false);
+        if (tv != null) tv.aim(false);
         unregisterReceiver(power);
-        disconnect();
         awake(false);
         main.removeCallbacks(tick);
         if (scan != null) showStart(null);
+        // What plays stays within reach from the lock screen; else nothing is left running.
+        if (connected && !isFinishing() && OnAir.here() && air() != null) {
+            forget();
+            OnAir.awake(true);
+            onAir();
+        } else over();
+    }
+
+    private void over() {
+        ends(-1);
+        later = null;
+        OnAir.end();
+        if (!seen) disconnect();
+    }
+
+    /** Ends what is kept for the lock screen after this time; less than 0: not at all. Once it runs it is not put off. */
+    private void ends(int ms) {
+        if (ms < 0) main.removeCallbacks(end);
+        else if (!ends) main.postDelayed(end, ms);
+        ends = ms >= 0;
+    }
+
+    /** The player on the lock screen: the film on the TV, else what is chosen here. */
+    private JSONObject air() {
+        JSONObject f = tv == null ? null : tv.film();
+        return f != null ? f : current();
+    }
+
+    /** Shows on the lock screen what plays. It comes when something plays while the app is seen, and stays while it is paused. */
+    private void onAir() {
+        JSONObject p = connected ? air() : null;
+        ends(!connected ? GONE : seen || p != null && p.optBoolean("on") ? -1 : p == null ? OVER : PAUSED);
+        if (p == null) {
+            if (seen && connected) OnAir.end();
+            return;
+        }
+        if (!OnAir.here() && !(seen && p.optBoolean("on"))) return;
+        OnAir.Show s = new OnAir.Show();
+        s.title = p.optString("title").isEmpty() ? p.optString("name") : p.optString("title");
+        s.by = p.optString("by").isEmpty() ? "Red Deck, on " + (tv != null && tv.film() != null ? "the TV" : "the PC") : p.optString("by");
+        s.on = p.optBoolean("on");
+        s.dur = p.optLong("dur");
+        s.at = position(p);
+        s.skips = p.optBoolean("seek") && s.dur > 0;
+        if (!p.isNull("vol")) s.vol = p.optInt("vol");
+        s.most = p.optInt("most", 100);
+        s.art = art(p);
+        OnAir.show(this, s, new OnAir.Controls() {
+            /** The player as it is by now; the one shown may have been closed since. */
+            private void with(java.util.function.Consumer<JSONObject> what) {
+                Runnable r = () -> {
+                    JSONObject q = air();
+                    if (q != null) what.accept(q);
+                };
+                if (connected) r.run();
+                else {
+                    later = r;
+                    laterAt = SystemClock.elapsedRealtime();
+                }
+            }
+
+            @Override
+            public void toggle(boolean on) {
+                with(q -> {
+                    if (q.optBoolean("on") != on) MainActivity.this.toggle(q);
+                });
+            }
+
+            @Override
+            public void skip(int ms) {
+                with(q -> {
+                    MainActivity.this.skip(q, ms);
+                    refresh();
+                });
+            }
+
+            @Override
+            public void seek(long at) {
+                with(q -> {
+                    MainActivity.this.seek(q, at);
+                    refresh();
+                });
+            }
+
+            @Override
+            public void volume(int n) {
+                with(q -> MainActivity.this.volume(q, n));
+            }
+        });
+    }
+
+    // ---- the dark screen of a phone on its charger ----
+
+    /** Somebody is here. */
+    void touched() {
+        main.removeCallbacks(sleep);
+        if (plugged && seen) main.postDelayed(sleep, restAfter);
+    }
+
+    private void rest(boolean on) {
+        if (on == (rest != null)) return;
+        if (on) {
+            if (touching || playing == null || !seen || !hasWindowFocus()) { // held, being paired, or something lies on top
+                touched();
+                return;
+            }
+            rest = new Rest(ui);
+            root.addView(rest, Ui.fill());
+            rest();
+        } else {
+            root.removeView(rest);
+            rest = null;
+            main.removeCallbacks(dark);
+        }
+        // Nothing below it is drawn meanwhile, and no sensor runs.
+        page.setVisibility(on ? View.INVISIBLE : View.VISIBLE);
+        backdrop.setVisibility(on ? View.INVISIBLE : View.VISIBLE);
+        WindowManager.LayoutParams a = getWindow().getAttributes();
+        a.screenBrightness = on ? .01f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+        getWindow().setAttributes(a);
+        bars();
+        refresh();
+        if (on) main.post(dark);
+    }
+
+    /** Also while there is no link, when nothing else ticks. */
+    private final Runnable dark = new Runnable() {
+        @Override
+        public void run() {
+            rest();
+            main.postDelayed(this, 5000);
+        }
+    };
+
+    private void rest() {
+        if (rest == null) return;
+        JSONObject p = connected ? air() : null;
+        if (p == null) {
+            rest.set(null, "", -1);
+            return;
+        }
+        long dur = p.optLong("dur"), at = position(p);
+        boolean known = p.optBoolean("seek") && dur > 0;
+        rest.set(p.optString("title").isEmpty() ? p.optString("name") : p.optString("title"), !p.optBoolean("on") ? "Paused" : known ? Ui.minutes(dur - at) + " left" : p.optString("by"), known ? (float) at / dur : -1);
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        over();
+        main.removeCallbacksAndMessages(null);
         disk.shutdown();
     }
 
@@ -214,7 +399,8 @@ public final class MainActivity extends Activity {
                     link.desk("");
                     refresh();
                     main.removeCallbacks(tick);
-                    main.post(tick);
+                    if (seen) main.post(tick);
+                    if (later != null && SystemClock.elapsedRealtime() - laterAt < 10_000) wanted = true;
                     if (!kept) toast("This phone could not save the pairing", R.drawable.ic_warn);
                 });
             }
@@ -297,6 +483,11 @@ public final class MainActivity extends Activity {
                 players = new ArrayList<>();
                 for (int i = 0; a != null && i < a.length(); i++) players.add(a.optJSONObject(i));
                 stateAt = SystemClock.elapsedRealtime();
+                if (wanted) main.post(() -> { // now it is known what plays
+                    if (later != null && connected) later.run();
+                    later = null;
+                });
+                wanted = false;
                 // VLC writes down where it was when it closes, a moment after it is gone from the list.
                 if (film && !film()) main.postDelayed(() -> {
                     if (connected && link != null) link.films();
@@ -334,7 +525,6 @@ public final class MainActivity extends Activity {
                 lastTv = m;
                 tiles.refresh();
                 if (!m.optBoolean("on")) {
-                    if (screen == REMOTE && remoteFrom == TV) remoteFrom = tvFrom;
                     if (screen == TV) leaveTv();
                 }
                 break;
@@ -419,6 +609,14 @@ public final class MainActivity extends Activity {
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
         int a = e.getActionMasked();
+        if (rest != null || woken) {
+            // The touch that wakes it is for nothing else.
+            woken = a != MotionEvent.ACTION_UP && a != MotionEvent.ACTION_CANCEL;
+            rest(false);
+            touched();
+            return true;
+        }
+        touched();
         if (a == MotionEvent.ACTION_DOWN) touching = true;
         boolean r = super.dispatchTouchEvent(e);
         if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
@@ -449,8 +647,13 @@ public final class MainActivity extends Activity {
         return lastDesk != null && lastDesk.has("remote") ? (Boolean) lastDesk.optBoolean("remote") : null;
     }
 
+    /** On the TV it is one of the ways of the TV's own remote. */
     void remote() {
-        if (mayPoint()) go(REMOTE);
+        if (!mayPoint()) return;
+        if (Boolean.TRUE.equals(hasTv())) {
+            tv.way(TvScreen.POINT);
+            go(TV);
+        } else go(REMOTE);
     }
 
     /** Whether the pointer can be moved; says what to do if not. */
@@ -508,6 +711,38 @@ public final class MainActivity extends Activity {
 
     void tv(String key) {
         if (link != null) link.tv(key);
+    }
+
+    void loud(int n) {
+        if (link != null) link.loud(n);
+    }
+
+    /** A phone that is waved about must not turn its screen, and its sensors only run while they are used. */
+    void pointing() {
+        if (tv == null) return; // still being made
+        boolean on = connected && screen == TV && tv.points(), still = on || screen == REMOTE;
+        tv.aim(on && seen && rest == null);
+        if (still == held) return;
+        held = still;
+        setRequestedOrientation(still ? ActivityInfo.SCREEN_ORIENTATION_LOCKED : ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
+    }
+
+    void type(long box, String s) {
+        touched(); // the keyboard is not a part of the app, so its touches do not come by here
+        if (link != null) link.type(box, s);
+    }
+
+    void enter(long box) {
+        if (link != null) link.enter(box);
+    }
+
+    /** Whether the TV's remote is what this phone shows. */
+    boolean onTv() {
+        return connected && screen == TV;
+    }
+
+    Ui ui() {
+        return ui;
     }
 
     /** Only the phone leaves it; the TV stays as it is. */
@@ -656,37 +891,40 @@ public final class MainActivity extends Activity {
     }
 
     void toggle() {
-        touching = false;
         JSONObject p = current();
-        if (p == null) return;
+        if (p != null) toggle(p);
+    }
+
+    void toggle(JSONObject p) {
+        touching = false;
         // Shown at once; the PC's answer corrects it if it did not work.
         long at = position(p);
         put(p, "on", !p.optBoolean("on"));
         rebase(p, at);
         refresh();
-        act("toggle", null);
+        send(p.optString("id"), "toggle", null);
     }
 
     void skip(int by) {
         JSONObject p = current();
         if (p == null) return;
-        rebase(p, Math.max(0, Math.min(position(p) + by, p.optLong("dur"))));
+        skip(p, by);
         playing.tick(p);
-        act("skip", by);
     }
 
-    void seek(long to) {
-        JSONObject p = current();
-        if (p == null) return;
+    void skip(JSONObject p, int by) {
+        rebase(p, Math.max(0, Math.min(position(p) + by, p.optLong("dur"))));
+        send(p.optString("id"), "skip", by);
+    }
+
+    void seek(JSONObject p, long to) {
         rebase(p, to);
-        act("seek", to);
+        send(p.optString("id"), "seek", to);
     }
 
-    void volume(int n) {
-        JSONObject p = current();
-        if (p == null) return;
+    void volume(JSONObject p, int n) {
         put(p, "vol", n);
-        act("vol", n);
+        send(p.optString("id"), "vol", n);
     }
 
     void open(String film, long at) {
@@ -740,12 +978,14 @@ public final class MainActivity extends Activity {
     public boolean onKeyDown(int key, KeyEvent e) {
         JSONObject p = current();
         boolean up = key == KeyEvent.KEYCODE_VOLUME_UP, down = key == KeyEvent.KEYCODE_VOLUME_DOWN;
-        if (connected && (up || down) && (screen == TV || screen == REMOTE && remoteFrom == TV)) {
+        JSONObject film = screen == TV ? tv.film() : null;
+        if (film != null) p = film; // the line on the screen is this film's
+        else if (connected && (up || down) && screen == TV) {
             link.tv(up ? "louder" : "quieter");
             return true;
         }
         if (!connected || p == null || p.isNull("vol") || !(up || down)) return super.onKeyDown(key, e);
-        volume(Math.max(0, Math.min(p.optInt("most", 100), p.optInt("vol") + (up ? 5 : -5))));
+        volume(p, Math.max(0, Math.min(p.optInt("most", 100), p.optInt("vol") + (up ? 5 : -5))));
         refresh();
         return true;
     }
@@ -762,7 +1002,11 @@ public final class MainActivity extends Activity {
         tiles = new TilesScreen(this, ui, wide);
         if (remote != null) remote.shown(false);
         remote = new RemoteScreen(this, ui, wide);
+        TvScreen old = tv;
+        if (old != null) old.aim(false);
+        tv = null;
         tv = new TvScreen(this, ui, wide);
+        if (old != null) tv.from(old);
         FrameLayout stage = new FrameLayout(this);
         stage.setClipChildren(false);
         for (int i = 0; i <= TV; i++) stage.addView(view(i), Ui.fill());
@@ -811,7 +1055,7 @@ public final class MainActivity extends Activity {
     /** Sideways there is little height, so the system's own bars stay away until one swipes. */
     private void bars() {
         int f = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-        if (isWide(getResources().getConfiguration())) {
+        if (rest != null || isWide(getResources().getConfiguration())) {
             f = View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN
                     | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
         }
@@ -830,9 +1074,7 @@ public final class MainActivity extends Activity {
         screen = to;
         if (to == REMOTE && from != REMOTE) remoteFrom = from;
         if (to == TV && from < REMOTE) tvFrom = from;
-        // A phone that is waved about must not turn its screen.
         if (to != DESK) forget();
-        if (to == REMOTE || from == REMOTE) setRequestedOrientation(to == REMOTE ? ActivityInfo.SCREEN_ORIENTATION_LOCKED : ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
         refresh();
         for (int i = 0; i < SCREENS; i++) {
             int under = to == REMOTE ? remoteFrom : to;
@@ -866,12 +1108,17 @@ public final class MainActivity extends Activity {
         }
         follow();
         JSONObject p = current();
+        if (!seen) { // only the lock screen shows anything
+            if (tv != null) tv.set(lastTv);
+            onAir();
+            return;
+        }
         Ui.show(waiting, !connected);
         Ui.show(nav, connected && screen < REMOTE);
         Ui.show(foot, connected && screen < REMOTE && !wide);
         for (int i = 0; i <= TV; i++) Ui.show(view(i), connected && screen == i);
-        remote.shown(connected && screen == REMOTE);
-        awake(connected && screen >= REMOTE);
+        remote.shown(connected && screen == REMOTE && rest == null);
+        awake(connected && screen >= REMOTE && rest == null);
         tv.set(lastTv);
         remote.playing(p == null ? null : (Boolean) p.optBoolean("on"));
         // Only a cover colours its page; a film's picture is large enough.
@@ -891,11 +1138,13 @@ public final class MainActivity extends Activity {
             retry.setVisibility(away && !pairing ? View.VISIBLE : View.INVISIBLE);
             return;
         }
+        onAir();
         playing.update(players, p);
         tiles.playing(p, begun, quiet());
         // Films and the remote reach behind the system's bars.
         int left = page.getPaddingLeft(), top = page.getPaddingTop(), right = page.getPaddingRight(), bottom = page.getPaddingBottom(), clock = wide ? 0 : top;
         playing.edges(left, top, bottom);
+        tv.edges(left, top, bottom);
         films.above(clock);
         remote.edges(left, top, right, bottom);
         place(films.view, -1, 0, -clock, 0, 0);
@@ -954,12 +1203,16 @@ public final class MainActivity extends Activity {
 
     private void leaveDeck() {
         stopScan();
+        rest(false);
+        OnAir.end();
         playing = null;
         desk = null;
         tiles = null;
         if (remote != null) remote.shown(false);
         remote = null;
+        if (tv != null) tv.aim(false);
         tv = null;
+        held = false; // whoever comes next sets how the screen turns
         lastTv = null;
         if (screen == TV) screen = TILES;
         films = null;
@@ -1134,11 +1387,16 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (rest != null) {
+            rest(false);
+            return;
+        }
         long now = SystemClock.elapsedRealtime();
         if (scan != null) showStart(null);
         else if (playing == null || !connected) super.onBackPressed();
         else if (now - ui.draggedAt < 700) return; // a drag from the edge of the screen, which some phones take for Back
         else if (screen == REMOTE) leaveRemote();
+        else if (screen == TV && tv.arrows()) return;
         else if (screen == TV) leaveTv();
         else if (screen != TILES) go(TILES);
         else if (now - backAt < 2500) super.onBackPressed();

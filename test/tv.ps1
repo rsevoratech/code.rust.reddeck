@@ -10,7 +10,9 @@ $n = 32000000; $h = New-Object IO.MemoryStream; $w = New-Object IO.BinaryWriter 
 $w.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $w.Write([int](36 + $n)); $w.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $w.Write(16); $w.Write([int16]1); $w.Write([int16]1)
 $w.Write(8000); $w.Write(8000); $w.Write([int16]1); $w.Write([int16]8); $w.Write([Text.Encoding]::ASCII.GetBytes('data')); $w.Write([int]$n)
 $s = [IO.File]::Create("$tmp\films\Test.Film.2020.1080p.mkv"); $h.WriteTo($s); $q = New-Object byte[] 1000000; for ($i = 0; $i -lt 1000000; $i++) { $q[$i] = 128 }; for ($i = 0; $i -lt 32; $i++) { $s.Write($q, 0, 1000000) }; $s.Close()
-# its picture
+# a second one of the same set
+New-Item -ItemType HardLink -Path "$tmp\films\Test.Film.2.2021.1080p.mkv" -Target "$tmp\films\Test.Film.2020.1080p.mkv" | Out-Null
+# their picture
 Add-Type -AssemblyName System.Drawing; $b = New-Object Drawing.Bitmap 1280, 720; $g = [Drawing.Graphics]::FromImage($b); $g.SmoothingMode = 'AntiAlias'
 $g.FillRectangle((New-Object Drawing.Drawing2D.LinearGradientBrush (New-Object Drawing.Point 0, 0), (New-Object Drawing.Point 0, 720), ([Drawing.Color]'SteelBlue'), ([Drawing.Color]'Coral')), 0, 0, 1280, 720)
 $g.FillEllipse([Drawing.Brushes]::Moccasin, 850, 120, 200, 200); $g.FillEllipse([Drawing.Brushes]::Indigo, 500, 480, 1100, 500); $g.FillEllipse([Drawing.Brushes]::MidnightBlue, -300, 560, 1200, 500)

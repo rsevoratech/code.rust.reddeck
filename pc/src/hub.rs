@@ -36,6 +36,8 @@ pub enum What {
     Volume(u8),
     Audio(i64),
     Subs(i64),
+    /// How much later the subtitles come, in milliseconds.
+    Delay(i64),
     Full,
 }
 
@@ -56,6 +58,7 @@ impl Act {
             "vol" => What::Volume(n.filter(|n| (0..=200).contains(n))? as u8), // above 100 only VLC goes
             "audio" => What::Audio(n.filter(|n| (-1..1000).contains(n))?),
             "subs" => What::Subs(n.filter(|n| (-1..1000).contains(n))?),
+            "delay" => What::Delay(n.filter(|n| (-60_000..=60_000).contains(n))?),
             "full" => What::Full,
             _ => return None,
         };
@@ -82,6 +85,8 @@ pub struct Player {
     pub subs: Vec<(i64, String)>,
     pub audio_on: Option<i64>,
     pub subs_on: Option<i64>,
+    /// How much later the subtitles come, in milliseconds.
+    pub delay: i64,
     pub full: Option<bool>,
     /// A VLC that was open before Red Deck: only its simple keys work until it is started again.
     pub basic: bool,
@@ -94,7 +99,7 @@ impl Player {
         let list = |l: &[(i64, String)]| l.iter().map(|t| json!([t.0, t.1])).collect::<Vec<_>>();
         let mut v = json!({"id": self.id, "name": self.name, "title": self.title, "by": self.by, "on": self.playing,
             "dur": self.dur, "prev": self.prev, "next": self.next, "seek": self.seek, "vol": self.vol, "most": if self.loud { 200 } else { 100 },
-            "audio": list(&self.audio), "subs": list(&self.subs), "audioOn": self.audio_on, "subsOn": self.subs_on,
+            "audio": list(&self.audio), "subs": list(&self.subs), "audioOn": self.audio_on, "subsOn": self.subs_on, "delay": self.delay,
             "full": self.full, "basic": self.basic, "film": self.film});
         if with_pos {
             v["pos"] = self.pos.into();
@@ -206,6 +211,7 @@ impl Vlc {
             subs,
             audio_on: self.audio_on,
             subs_on: self.subs_on,
+            delay: (s["subtitledelay"].as_f64().unwrap_or(0.0) * 1000.0).round() as i64,
             full: Some(s["fullscreen"].as_bool().unwrap_or_else(|| s["fullscreen"].as_i64() == Some(1))),
             ..base
         })
@@ -345,6 +351,7 @@ impl Hub {
                 What::Volume(v) => Cmd::Volume(v),
                 What::Audio(n) => Cmd::Audio(n),
                 What::Subs(n) => Cmd::Subs(n),
+                What::Delay(ms) => Cmd::Delay(ms),
                 What::Seek(ms) => Cmd::Seek(ms / 1000),
                 What::Skip(by) => Cmd::Seek(to(by) / 1000),
             };

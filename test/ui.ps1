@@ -3,7 +3,7 @@
 # its own VLC and Edge on a hidden desktop. Everything is removed at the end.
 # The test copy says itself what stands where (onphone\preview\Probe.java), so nothing waits longer than it has to.
 # -Only runs parts of it. -Pictures also keeps pictures of the screens in test\shots, which takes longer.
-param([switch]$Pictures, [string]$Exe = "$PSScriptRoot\..\pc\target\debug\RedDeck.exe", [switch]$NoTabs, [ValidateSet('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'remote', 'films', 'turn', 'tv', 'lost')][string[]]$Only = @('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'remote', 'films', 'turn', 'tv', 'lost'))
+param([switch]$Pictures, [string]$Exe = "$PSScriptRoot\..\pc\target\debug\RedDeck.exe", [switch]$NoTabs, [ValidateSet('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'remote', 'films', 'turn', 'air', 'rest', 'tv', 'lost')][string[]]$Only = @('drag', 'taps', 'panels', 'swipe', 'apps', 'tiles', 'remote', 'films', 'turn', 'air', 'rest', 'tv', 'lost'))
 $ErrorActionPreference = 'Stop'; . "$PSScriptRoot\hidden.ps1"
 $root = Split-Path $PSScriptRoot; $adb = "$root\.tools\sdk\platform-tools\adb.exe"; $app = 'com.rsevora.reddeck.preview'
 $tmp = Join-Path $env:TEMP "red-deck-ui-$PID"; New-Item -ItemType Directory "$tmp\films\Other", "$tmp\films\Test", "$tmp\pins" -Force | Out-Null
@@ -30,6 +30,8 @@ function Pinch($x, $y, $from, $to) {
     $c = New-Object Net.Sockets.TcpClient
     try { $c.Connect('127.0.0.1', 48817); $c.ReceiveTimeout = 8000; $s = $c.GetStream(); $b = [Text.Encoding]::ASCII.GetBytes("$x $y $from $to`n"); $s.Write($b, 0, $b.Length); (New-Object IO.StreamReader($s)).ReadToEnd() -eq 'done' } catch { $false } finally { $c.Dispose() }
 }
+# After how many milliseconds without a touch the phone goes dark; from the next touch on.
+function Rests($ms) { $c = New-Object Net.Sockets.TcpClient; try { $c.Connect('127.0.0.1', 48817); $c.ReceiveTimeout = 4000; $s = $c.GetStream(); $b = [Text.Encoding]::ASCII.GetBytes("rest $ms`n"); $s.Write($b, 0, $b.Length); [void](New-Object IO.StreamReader($s)).ReadToEnd() } finally { $c.Dispose() } }
 function InFront { $null -ne (Screen) }
 function Shell { if (-not (Until 1500 { InFront })) { throw 'the test app is not in front; stopped so nothing else is touched' }; Adb shell @args | Out-Null }
 function Shot($name) { if ($Pictures -and (InFront)) { Start-Sleep -Milliseconds 400; Adb shell screencap -p /data/local/tmp/rd-ui.png; Adb pull /data/local/tmp/rd-ui.png "$Shots\$name.png" | Out-Null } }
@@ -61,6 +63,7 @@ function Turn($sideways) { Adb shell settings put system user_rotation ([int]$si
     # The phone takes no touch until its turning picture is done.
     $script:was = ''; $script:same = 0; [void](Until 4000 { $is = (Screen) -join '|'; if ($is -and $is -eq $script:was) { $script:same++ } else { $script:same = 0 }; $script:was = $is; Start-Sleep -Milliseconds 100; $script:same -ge 5 }) }
 
+if ((Adb shell dumpsys window) -match 'mDreamingLockscreen=true') { throw 'the phone is locked: unlock it first' }
 $auto = (Adb shell settings get system accelerometer_rotation).Trim(); $turn = (Adb shell settings get system user_rotation).Trim()
 try {
     # Installing takes a while, so it goes on beside the rest.
@@ -70,6 +73,7 @@ try {
     [BitConverter]::GetBytes([int]16).CopyTo($h, 16); $h[20] = 1; $h[22] = 1; [BitConverter]::GetBytes([int]8000).CopyTo($h, 24); [BitConverter]::GetBytes([int]8000).CopyTo($h, 28); $h[32] = 1; $h[34] = 8
     [Text.Encoding]::ASCII.GetBytes('data').CopyTo($h, 36); [BitConverter]::GetBytes([int]32000000).CopyTo($h, 40); $q = New-Object byte[] 1000000; for ($i = 0; $i -lt 1000000; $i++) { $q[$i] = 128 }
     foreach ($f in "$tmp\films\Test\Test.Film.2020.1080p.mkv", "$tmp\films\Other\Other.Film.2021.2160p.mkv") { $s = [IO.File]::Open($f, 'Create'); $s.Write($h, 0, 44); for ($i = 0; $i -lt 32; $i++) { $s.Write($q, 0, 1000000) }; $s.Close() }
+    "1`n00:00:01,000 --> 01:00:00,000`nHello`n" | Out-File -Encoding ascii "$tmp\films\Test\Test.Film.2020.1080p.srt"
     # Pictures painted here: a wide one for a film and a square one for a song.
     Add-Type -AssemblyName System.Drawing
     foreach ($a in @("$tmp\films\Other\poster.jpg", 1280, 720, 'SteelBlue', 'MidnightBlue'), @("$tmp\films\Test\poster.jpg", 1280, 720, 'SeaGreen', 'DarkSlateGray'), @("$tmp\cover.jpg", 640, 640, 'Orange', 'DeepPink')) {
@@ -251,6 +255,32 @@ try {
     Check 'and a film opens sideways' ((Tap 'Other Film') -and (See '*on the PC') -ne $null); Shot 'wide-film'; Shell input keyevent KEYCODE_BACK
     Turn 0
     }
+    # --- the lock screen's card, tried from the phone's home screen, as a test must not lock the phone
+    if ($Only -contains 'air') {
+    [void](Tap 'Playing'); Ours
+    # What the system has of the test copy's card, and whether the media keys go there. Of other apps nothing is looked at.
+    function Card { $s = (Adb shell dumpsys media_session) -join "`n"; if ($s -match "Media button session is $([regex]::Escape($app))/" -and $s -match "(?s)Red Deck $([regex]::Escape($app))/.*?state=PlaybackState \{state=(\d).*?volumeType=(\d)") { [pscustomobject]@{ On = $Matches[1] -eq '3'; Far = $Matches[2] -eq '2' } } }
+    function Noted { [bool]((Adb shell dumpsys notification) -match "NotificationRecord.*pkg=$([regex]::Escape($app)) ") }
+    Hold; [void](Tap 'Play'); Check 'what plays gets a card on the lock screen' ((Until 5000 { $script:c = Card; $c -and $c.On }) -and (Noted))
+    if ($c) {
+        Check 'and the volume keys are the PC''s' $c.Far
+        Shell input keyevent KEYCODE_HOME; Start-Sleep -Milliseconds 1500; Check 'the app is no longer in front, the PC goes on' (-not (InFront) -and (Vlc).state -eq 'playing')
+        Adb shell cmd media_session dispatch pause | Out-Null; Check 'pause works from there' ((Until 3000 { (Vlc).state -eq 'paused' }) -and (Until 3000 { $c = Card; $c -and -not $c.On }))
+        $a = (Vlc).time; Adb shell cmd media_session dispatch fast-forward | Out-Null; Check 'and ten seconds on' (Until 3000 { [math]::Abs((Vlc).time - $a - 10) -le 1 })
+        Adb shell cmd media_session dispatch play | Out-Null; Check 'and play' (Until 3000 { (Vlc).state -eq 'playing' })
+        Check 'the phone stays awake for it' ([bool]((Adb shell dumpsys power) -match 'RedDeck:playing'))
+        Adb shell "am start -W -n $app/com.rsevora.reddeck.MainActivity" | Out-Null
+        Check 'back in the app it is there at once' ((Until 1500 { Find 'Position' }) -and (See 'Pause') -ne $null -and -not ((Adb shell dumpsys power) -match 'RedDeck:playing')); Hold
+    }
+    }
+    # --- the dark screen on the charger
+    if ($Only -contains 'rest') {
+    [void](Tap 'Playing'); Ours; Hold; Rests 2500; [void](Tap 'Shortcuts'); [void](Tap 'Playing')
+    Check 'left alone the phone goes dark' ((See 'Touch to use' 6000) -ne $null -and -not (Find 'Play')); Start-Sleep 1; Shot 'rest'
+    $n = @(Get-Content "$tmp\opened.txt" -ErrorAction SilentlyContinue).Count; Shell input tap 540 540
+    Check 'a touch wakes it and does nothing else' ((Until 2500 { Find 'Position' }) -and -not (Find 'Touch to use') -and (Vlc).state -eq 'paused'); Rests 90000; [void](Tap 'Shortcuts'); [void](Tap 'Playing')
+    Start-Sleep 3; Check 'and it stays awake' (-not (Find 'Touch to use'))
+    }
     # --- TV mode
     if ($Only -contains 'tv') {
     function Says($what, $ms = 6000) { Until $ms { @(Get-Content "$tmp\tv.txt" -ErrorAction SilentlyContinue) -contains $what } }
@@ -262,20 +292,36 @@ try {
     # Held, an arrow goes on by itself: from the first service to the last.
     [void](Tap 'Down'); $r = See 'Right'; Drag $r.X $r.Y $r.X $r.Y 1100; [void](Tap 'OK')
     Check 'an arrow that is held goes on, and OK opens the service' ((See 'On the TV' 15000) -ne $null -and (Says 'site YouTube') -and (Says 'page Test service' 15000)); Shot 'tv-site'
+    # A text box of the service: what is typed on the phone shows there, and Enter ends it.
+    Start-Sleep 1; foreach ($k in @('Right', 'Up') + @('Left') * 5 + @('Right') * 5) { [void](Tap $k); Start-Sleep -Milliseconds 250 }; [void](Tap 'OK'); [void](Says 'page Boxes'); Start-Sleep -Milliseconds 600; [void](Tap 'Right'); Start-Sleep -Milliseconds 600; [void](Tap 'OK')
+    Check 'OK on a text box brings the keyboard' ((See 'Text for the TV' 6000) -ne $null -and (See 'YouTube on the TV') -ne $null); Start-Sleep 1; Shell input text night
+    Check 'what is typed shows on the TV' (Says 'page box q night'); Shot 'tv-typing'
+    [void](Tap 'Clear'); Check 'it can be cleared' (Says 'page box q empty'); Shell input text moon; [void](Says 'page box q moon')
+    Turn 1; Check 'turning the phone keeps it' ((See 'Text for the TV' 6000) -ne $null -and (See 'moon') -ne $null); Shot 'wide-tv-typing'; Turn 0; [void](See 'moon')
+    Shell input keyevent KEYCODE_ENTER; Check 'Enter ends the search and brings the arrows back' ((Says 'page enter q real') -and (See 'OK') -ne $null -and (Gone 'Text for the TV' 3000))
+    Check 'the keyboard is one tap away' ((Tap 'Type on the TV') -and (See 'moon') -ne $null); [void](Tap 'Back to the arrows'); [void](See 'OK')
+    [void](Tap 'Down'); Start-Sleep -Milliseconds 600; [void](Tap 'OK'); [void](See 'Email or number' 6000); Shell input text me; Shell input keyevent KEYCODE_ENTER
+    Check 'a sign-in goes on to the password' ((See 'Password' 6000) -ne $null -and (Says 'page box mail me')); Shell input text abc; Check 'which is typed too' (Says 'page box pass abc'); [void](Tap 'Back to the arrows')
     [void](Tap 'Open Netflix'); Check 'a service opens straight from the remote' ((Says 'site Netflix') -and (See 'On the TV' 15000) -ne $null)
-    Check 'the pointer takes the place of the arrows' ((Until 9000 { [void](Tap 'Pointer' 1000); (See 'Slide to move the pointer' 700) -ne $null })); Shot 'tv-pointer'
+    Check 'the pointer takes the place of the arrows' ((Until 9000 { [void](Tap 'Touchpad' 1000); (See 'Slide to move the pointer' 700) -ne $null })); Shot 'tv-pointer'
     $s = See 'Slide to move the pointer'; Remove-Item "$tmp\hand.txt" -ErrorAction SilentlyContinue; Drag ($s.X - 200) ($s.Y - 200) ($s.X + 100) ($s.Y - 200) 300; Shell input tap $s.X ($s.Y - 200)
     Check 'a finger that slides moves it, a tap clicks' (Until 3000 { $h = @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue); ($h -like 'by *' -or $h -like 'By*') -and ($h -like '*click*') })
-    [void](Tap 'Point with the phone'); Check 'the magic remote is one tap away' ((See 'Pointer pad') -ne $null); Start-Sleep -Milliseconds 800
-    Shell input keyevent KEYCODE_BACK; Check 'and leads back' ((See 'Close TV mode') -ne $null)
-    [void](Tap 'Pointer'); Check 'the arrows come back' ((See 'OK') -ne $null)
+    [void](Tap 'Point'); Check 'pointing with the phone is the third way' ((See 'Pointer pad') -ne $null -and -not (Find 'Slide to move the pointer')); Shot 'tv-point'
+    $s = Find 'Pointer pad'; if ($s) { Remove-Item "$tmp\hand.txt" -ErrorAction SilentlyContinue; Shell input tap $s.X $s.Y; Check 'there a tap clicks too' (Until 3000 { @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue) -contains 'Click' }) }
+    [void](Tap 'Arrows'); Check 'the arrows come back' ((See 'OK') -ne $null)
     Shell input keyevent KEYCODE_VOLUME_UP; Check "the phone's volume keys are the TV's" (Until 3000 { @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue)[-1] -eq 'Louder' })
+    $s = See 'Volume'; Drag ($s.L + $s.W * .3) $s.Y ($s.L + $s.W * .6) $s.Y 500; Check 'and there is a line for them' (Until 3000 { @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue)[-1] -match 'Loud\((\d+)\)' -and [int]$Matches[1] -gt 60 })
     Start-Sleep -Milliseconds 800; Shell input keyevent KEYCODE_BACK; Check 'Back of the phone only hides the remote' ((See 'TV mode, on') -ne $null); Shot 'tv-on'
+    Check 'while the TV is on the remote is the TV''s' ((Tap 'Magic remote') -and (See 'Close TV mode') -ne $null -and (See 'Pointer pad') -ne $null); [void](Tap 'Arrows'); [void](Tap 'Hide this remote')
     Check 'and the Wi-Fi may rest again' (Until 3000 { -not (Awake) })
     [void](Tap 'TV mode, on'); Check 'Home leaves the service' ((Tap 'Home') -and (See 'Home, app') -ne $null -and (Says 'asleep'))
-    [void](Tap 'Play'); Check 'Play goes on with the last film' ((See 'Playing on the TV' 9000) -ne $null -and (Until 6000 { (Vlc).state -eq 'playing' })); Shot 'tv-film'
-    Turn 1; Check 'it works sideways' ((See 'OK') -ne $null -and (Tap 'OK') -and (Until 4000 { (Vlc).state -eq 'paused' }) -and (See 'Paused') -ne $null); Shot 'wide-tv'; Turn 0
-    Check 'Back ends the film' ((Tap 'Back') -and (See 'Home, *' 6000) -ne $null -and (Until 4000 { (Vlc).state -eq 'stopped' }))
+    [void](Tap 'Play'); Check 'Play goes on with the last film' ((See 'On the TV, * left' 9000) -ne $null -and (Until 6000 { (Vlc).state -eq 'playing' })); Shot 'tv-film'
+    $p = See 'Position'; Drag ($p.L + 20) $p.Y ($p.L + $p.W * .5) $p.Y 600; Check 'its time can be dragged' (Until 2500 { [math]::Abs((Vlc).position - .5) -lt .04 })
+    Hold; $was = (Vlc).volume; Shell input keyevent KEYCODE_VOLUME_DOWN; Check "the phone's volume keys are the film's" (Until 2500 { [math]::Abs($was - (Vlc).volume - 12.8) -lt 3 })
+    [void](Tap 'Subtitles'); Check 'subtitles can be moved' ((Tap 'Subtitles later') -and (Tap 'Subtitles later') -and (See '0.5 s later') -ne $null -and (Until 2500 { (Vlc).subtitledelay -eq .5 })); Shot 'tv-subs'
+    Check 'and switched off' ((Tap 'Off') -and (Gone 'Subtitle timing' 3000) -and (See 'Off') -ne $null)
+    Turn 1; Check 'it works sideways' ((Tap 'Pause') -and (Until 4000 { (Vlc).state -eq 'paused' }) -and (See 'Paused, *') -ne $null); Shot 'wide-tv'; Turn 0
+    Check 'the cross ends the film' ((Tap 'End the film') -and (See 'Home, *' 6000) -ne $null -and (Until 4000 { (Vlc).state -eq 'stopped' }))
     Check 'closing it leads to the shortcuts' ((Tap 'Close TV mode') -and (See 'Elsewhere') -ne $null -and (See 'TV mode') -ne $null)
     [void][Hidden]::Picture("$Shots\pc-window-off.png", 108)
     }

@@ -24,12 +24,20 @@ if(film){
   const w=document.createElement('div');w.style.cssText='position:fixed;inset:0;background:#000c';w.innerHTML='<div role="button" style="position:fixed;inset:0;overflow:auto"><div style="margin:100px 400px;height:1200px;background:#223"><button class="close" id="shut">x</button><br><button id="watch" style="margin:200px 60px;width:200px;height:60px">Watch</button></div></div>';
   document.body.append(w);w.querySelector('.close').onclick=e=>{e.stopPropagation();w.remove();say('window closed')}}};
  say('Cards');
+}else if(location.search==='?boxes'){
+ // A search, a sign-in form, and a code with a box for every figure, which goes on to the next one by itself.
+ const line='style="margin:0 0 40px;display:block"',one='style="width:300px;height:44px;font-size:22px"';
+ document.body.innerHTML=`<div style="padding:140px 200px"><div ${line}><input type="search" id="q" placeholder="Search films" ${one}></div><form ${line}><input id="mail" placeholder="Email or number" ${one}> <input type="password" id="pass" ${one}></form><form id="code" ${line}>${'<input maxlength="1" inputmode="numeric" class="one" style="width:44px;height:44px;font-size:22px"> '.repeat(4)}</form></div>`;
+ const ones=[...document.querySelectorAll('.one')],name=e=>e.id||'code',whole=e=>e.id?e.value:ones.map(o=>o.value).join('');
+ addEventListener('input',e=>{const t=e.target;if(!t.id&&t.value&&t.nextElementSibling)t.nextElementSibling.focus();say('box '+name(t)+' '+(whole(t)||'empty')+(e.isTrusted?'':' false'))});
+ addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();say('enter '+name(e.target)+(e.isTrusted?' real':' false'))}});
+ say('Boxes');
 }else if(location.search){document.body.innerHTML='<nav><a href="#x" id="only">Only link</a></nav><a href="#m" id="menu" style="position:absolute;left:20px;top:300px;width:60px;height:50px;background:#345"></a><a href="#f" id="far" style="position:absolute;left:300px;top:420px;width:200px;height:120px;background:#3b5"></a>';say('Page '+location.search.slice(1))}
 else{
  const pic='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="260" height="150"><rect width="260" height="150" fill="#3b5"/></svg>');
  const line=(n,k,cl='')=>'<div class="line '+cl+'">'+[...Array(k)].map((_,i)=>`<a href="#${n}${i+1}" id="${n}${i+1}"><img src="${pic}" alt="${n}${i+1}"></a>`).join('')+'</div>';
- document.body.innerHTML='<nav><a href="#home" id="home">Home</a><a href="?two" target="_blank" id="two">Two</a><a href="?film" id="film-link">Film</a><button id="ask">Ask</button><a href="?cards" id="cards-link">Cards</a></nav>'+line('a',4)+line('b',9)+line('c',12,'far')+'<div class="high"></div>'+line('d',4)+'<dialog><button id="yes">Yes</button> <button id="no">No</button></dialog>';
+ document.body.innerHTML='<button id="skip" style="position:absolute;left:300px;top:-900px;width:120px;height:40px" onfocus="this.style.top=0">Skip</button><nav><a href="#home" id="home">Home</a><a href="?two" target="_blank" id="two">Two</a><a href="?film" id="film-link">Film</a><button id="ask">Ask</button><a href="?cards" id="cards-link">Cards</a><a href="?boxes" id="boxes-link">Boxes</a></nav>'+line('a',4)+line('b',9)+line('c',12,'far')+'<div class="high"></div>'+line('d',4)+'<dialog><button id="yes">Yes</button> <button id="no">No</button></dialog>';
  const d=document.querySelector('dialog');ask.onclick=()=>d.showModal();d.addEventListener('close',()=>say('dialog closed'));
  }
-if(!film)addEventListener('click',e=>{const t=e.target.closest('a,button');if(!t||t.id==='two'||t.id==='film-link'||t.id==='cards-link')return;e.preventDefault();const r=t.getBoundingClientRect(),off=Math.round(Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2));say('clicked '+t.id+(e.isTrusted?' real':' false')+' off '+off);if(t.id==='yes')document.querySelector('dialog').close()});
+if(!film)addEventListener('click',e=>{const t=e.target.closest('a,button');if(!t||t.id==='two'||t.id==='film-link'||t.id==='cards-link'||t.id==='boxes-link')return;e.preventDefault();const r=t.getBoundingClientRect(),off=Math.round(Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2));say('clicked '+t.id+(e.isTrusted?' real':' false')+' off '+off);if(t.id==='yes')document.querySelector('dialog').close()});
 </script></body></html>

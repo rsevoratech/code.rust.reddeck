@@ -205,6 +205,24 @@ final class Link {
         act("{\"t\":\"tv\",\"a\":\"" + key + "\"}");
     }
 
+    /** How loud the PC is to be, 0 to 100. */
+    void loud(int n) {
+        act("{\"t\":\"tv\",\"a\":\"vol\",\"v\":" + n + "}");
+    }
+
+    /** What stands in the text box of the service on the TV now; the number is the one the PC gave this box. */
+    void type(long box, String s) {
+        try {
+            write(new JSONObject().put("t", "type").put("n", box).put("s", s).toString());
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    void enter(long box) {
+        write("{\"t\":\"type\",\"a\":\"enter\",\"n\":" + box + "}");
+    }
+
     /** One of the remote's fixed actions. */
     void hand(String action) {
         act("{\"t\":\"hand\",\"a\":\"" + action + "\"}");

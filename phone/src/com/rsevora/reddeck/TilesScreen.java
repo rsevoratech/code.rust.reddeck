@@ -62,15 +62,15 @@ final class TilesScreen {
             halves.setPadding(ui.dp(MainActivity.SIDE), 0, ui.dp(24), 0);
             LinearLayout left = ui.column();
             left.addView(now.view, new LinearLayout.LayoutParams(-1, 0, 1));
-            left.addView(two, ui.margins(ui.box(-1, 88), 0, 12, 0, 0));
+            left.addView(two, ui.margins(ui.box(-1, 92), 0, 12, 0, 0));
             halves.addView(left, ui.margins(new LinearLayout.LayoutParams(0, -1, 1), 0, 16, 20, 16));
             s.setPadding(0, ui.dp(24), 0, ui.dp(16));
             halves.addView(s, new LinearLayout.LayoutParams(0, -1, 1));
             view.addView(halves, Ui.fill());
         } else {
             s.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(MainActivity.UNDER));
-            all.addView(now.view, ui.margins(ui.box(-1, 208), 0, 0, 0, 12));
-            all.addView(two, ui.margins(ui.box(-1, 92), 0, 0, 0, 22));
+            all.addView(now.view, ui.margins(ui.box(-1, 262), 0, 0, 0, 14));
+            all.addView(two, ui.margins(ui.box(-1, 96), 0, 0, 0, 24));
             view.addView(s, Ui.fill());
         }
         all.addView(grid);
@@ -107,46 +107,43 @@ final class TilesScreen {
         if (s.toString().equals(shape)) return;
         shape = s.toString();
         two.removeAllViews();
-        if (app.hasTv() != null) two.addView(tv(app.hasTv()), ui.margins(new LinearLayout.LayoutParams(0, -1, 10), 0, 0, 12, 0));
-        if (remote != null) two.addView(remote(), ui.margins(new LinearLayout.LayoutParams(0, -1, 17), 0, 0, 12, 0));
-        two.addView(new Hold(), new LinearLayout.LayoutParams(0, -1, 10));
+        if (app.hasTv() != null) two.addView(tv(app.hasTv()), ui.margins(new LinearLayout.LayoutParams(0, -1, 1), 0, 0, 12, 0));
+        if (remote != null) two.addView(remote(), ui.margins(new LinearLayout.LayoutParams(0, -1, 1), 0, 0, 12, 0));
+        two.addView(new Hold(), new LinearLayout.LayoutParams(0, -1, 1));
         grid.removeAllViews();
         for (int i = 0; i < tiles.length(); i += across) {
             LinearLayout row = ui.row();
             for (int k = 0; k < across; k++) {
                 View v = i + k < tiles.length() ? tile(tiles.optJSONObject(i + k)) : new View(app);
-                row.addView(v, new LinearLayout.LayoutParams(0, ui.dp(116), 1));
+                row.addView(v, new LinearLayout.LayoutParams(0, ui.dp(122), 1));
             }
             grid.addView(row, ui.margins(ui.box(-1, -2), 0, 0, 0, 4));
         }
     }
 
     /** A sign on top, its word below. */
-    private void fill(LinearLayout l, int icon, String word, String under, int color) {
-        l.setPadding(ui.dp(18), ui.dp(15), ui.dp(12), ui.dp(15));
+    private void fill(LinearLayout l, int icon, String word, int sign, int color) {
+        l.setGravity(Gravity.CENTER);
         ImageView i = new ImageView(app);
         i.setImageResource(icon);
-        i.setImageTintList(ColorStateList.valueOf(color));
-        LinearLayout top = ui.row();
-        top.addView(i, ui.box(28, 28));
-        if (under != null) top.addView(ui.text(under, 13, Ui.SOFT, ui.normal, 1), ui.margins(ui.box(-2, -2), 10, 0, 0, 0));
-        l.addView(top);
-        l.addView(new View(app), new LinearLayout.LayoutParams(1, 0, 1));
-        l.addView(ui.text(word, 17, color, ui.strong, 1));
+        i.setImageTintList(ColorStateList.valueOf(sign));
+        l.addView(i, ui.box(28, 28));
+        l.addView(ui.text(word, 16, color, ui.medium, 1), ui.margins(ui.box(-2, -2), 0, 8, 0, 0));
     }
 
-    /** Red while the monitor is a TV. */
+    /** Its sign is red while the monitor is a TV. */
     private View tv(boolean on) {
         LinearLayout l = ui.column();
-        ui.press(l, on ? Ui.RED : Ui.GLASS, 26, on ? "TV mode, on" : "TV mode", v -> app.tv());
-        fill(l, R.drawable.ic_tv, "TV", null, on ? Ui.ON_LIGHT : Ui.INK);
+        ui.press(l, on ? Ui.GLASS_ON : Ui.GLASS, 26, on ? "TV mode, on" : "TV mode", v -> app.tv());
+        fill(l, R.drawable.ic_tv, "TV", on ? Ui.RED : Ui.INK, Ui.INK);
         return l;
     }
 
+    /** Fainter while the PC does not allow it. */
     private View remote() {
         LinearLayout l = ui.column();
-        ui.press(l, remote ? Ui.RED : Ui.GLASS, 26, "Magic remote", v -> app.remote());
-        fill(l, R.drawable.ic_remote, "Magic remote", remote ? null : "Off", remote ? Ui.ON_LIGHT : Ui.INK);
+        ui.press(l, Ui.GLASS, 26, "Magic remote", v -> app.remote());
+        fill(l, R.drawable.ic_remote, "Remote", remote ? Ui.INK : Ui.FAINT, remote ? Ui.INK : Ui.SOFT);
         return l;
     }
 
@@ -163,7 +160,7 @@ final class TilesScreen {
             setOrientation(VERTICAL);
             ui.press(this, Ui.GLASS, 26, "Lock the PC", v -> app.toast("Hold it to lock the PC", R.drawable.ic_lock));
             setTooltipText(null); // it would come up while the finger waits
-            fill(this, R.drawable.ic_lock, "Lock", null, Ui.INK);
+            fill(this, R.drawable.ic_lock, "Lock", Ui.INK, Ui.INK);
             p.setColor(Ui.RED);
         }
 
@@ -256,13 +253,13 @@ final class TilesScreen {
             app.desk("tile", id);
         });
         FrameLayout box = new FrameLayout(app);
-        box.setBackground(ui.round(Ui.GLASS, 21));
+        box.setBackground(ui.round(Ui.GLASS, 24));
         ImageView i = new ImageView(app);
         i.setImageBitmap(b);
-        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(ui.dp(40), ui.dp(40), Gravity.CENTER);
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(ui.dp(44), ui.dp(44), Gravity.CENTER);
         box.addView(i, p);
-        if (b == null && app.answered(id)) box.addView(ui.letter(name, 20, 12), p);
-        l.addView(box, ui.box(66, 66));
+        if (b == null && app.answered(id)) box.addView(ui.letter(name, 22, 13), p);
+        l.addView(box, ui.box(72, 72));
         TextView w = ui.text(name, 13, Ui.INK, ui.medium, 1);
         w.setGravity(Gravity.CENTER);
         l.addView(w, ui.margins(ui.box(-1, -2), 2, 9, 2, 0));
@@ -312,7 +309,7 @@ final class TilesScreen {
     private final class Now {
         final FrameLayout view = new FrameLayout(app);
         private final Cover cover = new Cover(app, ui.dp(28), false), line = new Cover(app, 0, false);
-        private final TextView title = ui.text("", 20, Ui.INK, ui.strong, 2), under = ui.text("", 14, Ui.SOFT, ui.normal, 1);
+        private final TextView title = ui.text("", 25, Ui.INK, ui.strong, 2), under = ui.text("", 15, 0xfff0e4df, ui.normal, 1);
         private final ImageView play;
         private final View shade = new View(app);
         private final LinearLayout words = ui.column(), quiet = ui.column();
@@ -322,7 +319,7 @@ final class TilesScreen {
         Now() {
             ui.press(view, Ui.GLASS, 28, "Playing now", v -> app.go(plays != null ? MainActivity.PLAYING : MainActivity.FILMS));
             view.addView(cover, Ui.fill());
-            GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0, 0x590d090a, 0xe60d090a});
+            GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0, 0x400d090a, 0xf50d090a});
             g.setCornerRadius(ui.dp(28));
             shade.setBackground(g);
             view.addView(shade, Ui.fill());
@@ -333,14 +330,14 @@ final class TilesScreen {
             text.addView(title);
             text.addView(under, ui.margins(ui.box(-1, -2), 0, 5, 0, 0));
             row.addView(text, ui.margins(new LinearLayout.LayoutParams(0, -2, 1), 0, 0, 14, 0));
-            play = ui.button(R.drawable.ic_play, "Play", 56, 28, Ui.RED, Ui.ON_LIGHT, v -> {
+            play = ui.button(R.drawable.ic_play, "Play", 64, 32, Ui.RED, Ui.ON_LIGHT, v -> {
                 if (plays != null) app.toggle();
                 else goOn();
             });
-            row.addView(play, ui.box(56, 56));
+            row.addView(play, ui.box(64, 64));
             words.addView(row);
             words.addView(line, ui.margins(ui.box(-1, 4), 0, 14, 0, 0));
-            view.addView(words, ui.margins(new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM), 18, 0, 18, 18));
+            view.addView(words, ui.margins(new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM), 20, 0, 20, 20));
             quiet.setGravity(Gravity.CENTER);
             ImageView i = new ImageView(app);
             i.setImageResource(R.drawable.ic_wave);
@@ -372,7 +369,6 @@ final class TilesScreen {
                 line.line((float) film.optLong("at") / Math.max(1, film.optLong("dur")));
                 play.setImageResource(R.drawable.ic_play);
                 play.setContentDescription("Continue the last film");
-                Ui.color(play, Ui.RED);
                 return;
             }
             if (p == null) {
@@ -390,7 +386,6 @@ final class TilesScreen {
             boolean on = p.optBoolean("on");
             play.setImageResource(on ? R.drawable.ic_pause : R.drawable.ic_play);
             play.setContentDescription(on ? "Pause" : "Play");
-            Ui.color(play, Ui.accent(art));
             tick(p);
         }
 

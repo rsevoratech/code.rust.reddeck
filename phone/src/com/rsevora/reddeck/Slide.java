@@ -30,7 +30,7 @@ final class Slide extends View {
     /** Where 100 % is on a line that goes on to 200 %; 0 when it ends there. */
     private float mark;
     private int color = Ui.RED;
-    private boolean held;
+    private boolean held, tells;
 
     Slide(Ui ui, boolean sound, String name, Moved moved) {
         super(ui.a);
@@ -54,6 +54,16 @@ final class Slide extends View {
     /** Where the line begins. */
     private int from() {
         return sound ? ui.dp(40) : 0;
+    }
+
+    /** Keeps the number beside the line, and a knob on it. */
+    void tells(boolean on) {
+        tells = on;
+    }
+
+    /** How long the line is. */
+    private float across() {
+        return getWidth() - from() - (tells ? ui.dp(52) : 0);
     }
 
     void mark(float at) {
@@ -81,7 +91,7 @@ final class Slide extends View {
 
     @Override
     protected void onDraw(Canvas c) {
-        float l = from(), w = getWidth() - l, h = getHeight();
+        float l = from(), w = across(), h = getHeight();
         // Grows a little under the finger.
         float want = held ? 1 : 0;
         grown += (want - grown) * .3f;
@@ -109,12 +119,16 @@ final class Slide extends View {
             p.setColor(part > mark ? 0x80000000 : 0x80fff6f2);
             c.drawRect(l + w * mark - ui.dp(1), y - ui.dp(5), l + w * mark + ui.dp(1), y + ui.dp(5), p);
         }
-        if (held || mark > 0 && part > mark + .002f) {
-            p.setTypeface(ui.strong);
-            p.setTextSize(ui.dp(13));
+        if (tells) {
             p.setColor(Ui.INK);
-            String n = Math.round(part / (mark > 0 ? mark : 1) * 100) + "%";
-            c.drawText(n, l + w - p.measureText(n), y - ui.dp(11), p);
+            c.drawCircle(l + Math.max(ui.dp(9), Math.min(w - ui.dp(9), w * part)), y, ui.dp(9 + 2 * grown), p);
+        }
+        if (tells || held || mark > 0 && part > mark + .002f) {
+            p.setTypeface(ui.strong);
+            p.setTextSize(ui.dp(tells ? 17 : 13));
+            p.setColor(Ui.INK);
+            String n = Math.round(part / (mark > 0 ? mark : 1) * 100) + (tells ? "" : "%");
+            c.drawText(n, getWidth() - p.measureText(n), tells ? y + ui.dp(6) : y - ui.dp(11), p);
         }
         Drawable d = part < .005f ? quiet : loud;
         int s = ui.dp(24), up = (int) (h - s) / 2;
@@ -159,7 +173,7 @@ final class Slide extends View {
 
     private void move(MotionEvent e, boolean done) {
         float was = part;
-        part = Math.max(0, Math.min(1, downPart + (e.getX() - downX) / (getWidth() - from())));
+        part = Math.max(0, Math.min(1, downPart + (e.getX() - downX) / across()));
         if (mark > 0) {
             if (Math.abs(part - mark) < .02f && Math.abs(e.getX() - downX) > ui.dp(4)) part = mark; // 100 % is easy to hit
             if (part == mark && was != mark) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);

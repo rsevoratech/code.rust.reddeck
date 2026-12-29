@@ -96,7 +96,7 @@ final class Sheet {
     void line(String s, boolean on, int color, Runnable r) {
         LinearLayout l = ui.row();
         l.setPadding(ui.dp(16), 0, ui.dp(16), 0);
-        ui.press(l, on ? color : 0, 20, s, v -> {
+        ui.press(l, on ? color : Ui.GLASS, 18, s, v -> {
             r.run();
             dialog.dismiss();
         });
@@ -107,7 +107,7 @@ final class Sheet {
             i.setImageTintList(ColorStateList.valueOf(Ui.ON_LIGHT));
             l.addView(i, ui.box(22, 22));
         }
-        body.addView(l, ui.margins(ui.box(-1, 56), 0, 2, 0, 2));
+        body.addView(l, ui.margins(ui.box(-1, 54), 0, 4, 0, 4));
     }
 
     /** A window of an app: a tap shows it, the cross closes it. */

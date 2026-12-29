@@ -17,7 +17,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -36,14 +35,11 @@ final class PlayingScreen {
     private final Cover cover;
     private final Fade large;
     private final int[] edge = new int[3];
-    private final TextView title, by, now, length, hint, bubble;
-    private final View times;
-    private final Slide seek, volume;
+    private final TextView title, by, hint;
+    private final Timeline time;
+    private final Loudness volume;
     private final ImageView play, prev, next, back, skip, subs, audio, full, remote;
     private final Drawable note;
-    private long volumeAt;
-    /** The loudest this player can be: 100, or 200 with VLC. */
-    private int most = 100;
 
     PlayingScreen(MainActivity app, Ui ui, boolean wide) {
         this.app = app;
@@ -85,40 +81,8 @@ final class PlayingScreen {
         body.addView(title, ui.margins(ui.box(-1, -2), 0, wide ? 0 : 8, 0, 6));
         body.addView(by);
 
-        LinearLayout t = ui.column();
-        times = t;
-        now = ui.text("", 13, Ui.SOFT, ui.medium, 1);
-        length = ui.text("", 13, Ui.SOFT, ui.medium, 1);
-        seek = new Slide(ui, false, "Position", new Slide.Moved() {
-            @Override
-            public void to(float part, boolean done) {
-                JSONObject p = app.current();
-                if (p == null) return;
-                long to = (long) (part * p.optLong("dur"));
-                now.setText(Ui.clock(to));
-                bubble.setText(Ui.clock(to));
-                bubble(!done, part);
-                if (done) app.seek(to);
-            }
-
-            @Override
-            public void back(float part) {
-                bubble(false, part);
-            }
-        });
-        t.addView(seek, ui.box(-1, wide ? 34 : 40));
-        LinearLayout line = ui.row();
-        line.addView(now, new LinearLayout.LayoutParams(0, -2, 1));
-        line.addView(length);
-        t.addView(line);
-        body.addView(t, ui.margins(ui.box(-1, -2), 0, wide ? 4 : 10, 0, 0));
-        bubble = ui.text("", 22, Ui.ON_LIGHT, ui.strong, 1);
-        bubble.setGravity(Gravity.CENTER);
-        bubble.setBackground(ui.round(Ui.INK, 22));
-        bubble.setVisibility(View.INVISIBLE);
-        // Stands above the line without taking room from the rest.
-        t.addView(bubble, 0, ui.margins(ui.box(112, 44), 0, -52, 0, 8));
-        t.setClipChildren(false);
+        time = new Timeline(app, ui, wide ? 34 : 40, 13, app::current);
+        body.addView(time, ui.margins(ui.box(-1, -2), 0, wide ? 4 : 10, 0, 0));
         body.setClipChildren(false);
         ((ViewGroup) body.getParent()).setClipChildren(false);
 
@@ -139,23 +103,10 @@ final class PlayingScreen {
         body.addView(moves, ui.margins(ui.box(-1, -2), 0, wide ? 4 : 12, 0, wide ? 4 : 10));
 
         tools = ui.row();
-        volume = new Slide(ui, true, "Volume", new Slide.Moved() {
-            @Override
-            public void to(float part, boolean done) {
-                // A few times a second is smooth to the ear and light on the network.
-                if (!done && SystemClock.elapsedRealtime() - volumeAt < 60) return;
-                volumeAt = SystemClock.elapsedRealtime();
-                app.volume(Math.round(part * most));
-            }
-
-            @Override
-            public void back(float part) {
-                to(part, true); // it was heard already, so it has to be put back
-            }
-        });
-        body.addView(volume, ui.box(-1, wide ? 40 : 46));
-        subs = tool(R.drawable.ic_subs, "Subtitles", v -> pick("subs", "Subtitles", true));
-        audio = tool(R.drawable.ic_note, "Audio track", v -> pick("audio", "Audio track", false));
+        volume = new Loudness(app, ui, false, app::current);
+        body.addView(volume.view, ui.box(-1, wide ? 40 : 46));
+        subs = tool(R.drawable.ic_subs, "Subtitles", v -> pick(true));
+        audio = tool(R.drawable.ic_note, "Audio track", v -> pick(false));
         full = tool(R.drawable.ic_full, "Full screen", v -> app.act("full", null));
         remote = tool(R.drawable.ic_remote, "Magic remote", v -> app.remote());
         body.addView(tools, ui.box(-1, wide ? 44 : 50));
@@ -200,12 +151,6 @@ final class PlayingScreen {
     /** A cover is square; what is wide, and every film, may fill the width. */
     static boolean fills(JSONObject p, Bitmap art) {
         return art != null && (!p.optString("film").isEmpty() || art.getWidth() >= 480 && art.getWidth() > art.getHeight() * 1.4f);
-    }
-
-    private void bubble(boolean on, float part) {
-        bubble.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
-        float w = seek.getWidth(), x = part * w - bubble.getWidth() / 2f;
-        bubble.setTranslationX(Math.max(0, Math.min(w - bubble.getWidth(), x)));
     }
 
     /** A tap plays or pauses; a sideways drag takes the cover along and goes to the next player. */
@@ -303,35 +248,30 @@ final class PlayingScreen {
         Ui.show(large, fills);
         if (fills) large.set(art, 0);
         String name = p.optString("title");
-        text(title, name.isEmpty() ? p.optString("name") : name);
-        text(by, p.optString("by"));
+        Timeline.text(title, name.isEmpty() ? p.optString("name") : name);
+        Timeline.text(by, p.optString("by"));
         Ui.show(by, !p.optString("by").isEmpty());
         boolean on = p.optBoolean("on"), can = p.optBoolean("seek");
         play.setImageResource(on ? R.drawable.ic_pause : R.drawable.ic_play);
         play.setContentDescription(on ? "Pause" : "Play");
         Ui.color(play, accent);
-        Ui.show(times, can);
+        Ui.show(time, can);
         Ui.show(back, can);
         Ui.show(skip, can);
         boolean before = p.optBoolean("prev"), after = p.optBoolean("next");
         // One alone keeps the other's place, so the play button stays in the middle.
         prev.setVisibility(before ? View.VISIBLE : after ? View.INVISIBLE : View.GONE);
         next.setVisibility(after ? View.VISIBLE : before ? View.INVISIBLE : View.GONE);
-        Ui.show(subs, any(p, "subs"));
-        Ui.show(audio, any(p, "audio"));
+        Ui.show(subs, Tracks.any(p, "subs"));
+        Ui.show(audio, Tracks.any(p, "audio"));
         Ui.show(full, !p.isNull("full"));
         full.setImageResource(p.optBoolean("full") ? R.drawable.ic_small : R.drawable.ic_full);
         Boolean hand = app.hasRemote();
         Ui.show(remote, hand != null);
         remote.setAlpha(hand != null && hand ? 1 : .45f);
-        Ui.show(tools, hand != null || any(p, "subs") || any(p, "audio") || !p.isNull("full"));
-        Ui.show(volume, !p.isNull("vol"));
+        Ui.show(tools, hand != null || Tracks.any(p, "subs") || Tracks.any(p, "audio") || !p.isNull("full"));
         Ui.show(hint, p.optBoolean("basic"));
-        if (SystemClock.elapsedRealtime() - volumeAt > 1200) {
-            most = p.optInt("most", 100);
-            volume.mark(most > 100 ? 100f / most : 0);
-            volume.set((float) p.optInt("vol") / most, Ui.INK);
-        }
+        volume.set(p);
         time(p, accent);
     }
 
@@ -339,23 +279,11 @@ final class PlayingScreen {
 
     private void time(JSONObject p, int accent) {
         lastAccent = accent;
-        if (seek.held() || p.optLong("dur") <= 0) return;
-        long at = app.position(p);
-        seek.set((float) at / p.optLong("dur"), accent);
-        text(now, Ui.clock(at));
-        text(length, Ui.clock(p.optLong("dur")));
+        time.set(p, accent);
     }
 
     void tick(JSONObject p) {
         if (p != null) time(p, lastAccent);
-    }
-
-    private static void text(TextView t, String s) {
-        if (!s.contentEquals(t.getText())) t.setText(s);
-    }
-
-    private static boolean any(JSONObject p, String list) {
-        return p.optJSONArray(list) != null && p.optJSONArray(list).length() > 0;
     }
 
     /** The players in one small pill: the chosen one with its name, the others as their signs. One alone is only named. */
@@ -411,20 +339,8 @@ final class PlayingScreen {
         }
     }
 
-    private void pick(String action, String head, boolean off) {
+    private void pick(boolean words) {
         JSONObject p = app.current();
-        JSONArray a = p == null ? null : p.optJSONArray(action);
-        if (a == null) return;
-        String id = p.optString("id");
-        // VLC does not say which one is on; only a choice made here is known.
-        int is = p.isNull(action + "On") ? Integer.MIN_VALUE : p.optInt(action + "On");
-        Sheet s = new Sheet(ui, head);
-        int color = Ui.accent(app.art(p));
-        if (off) s.line("Off", is == -1, color, () -> app.send(id, action, -1));
-        for (int i = 0; i < a.length(); i++) {
-            int n = a.optJSONArray(i).optInt(0);
-            s.line(a.optJSONArray(i).optString(1), is == n, color, () -> app.send(id, action, n));
-        }
-        s.show();
+        if (p != null) Tracks.show(app, ui, p, Ui.accent(app.art(p)), words, !words);
     }
 }

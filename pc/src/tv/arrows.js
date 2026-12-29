@@ -13,18 +13,20 @@
   function part(e) {
     const r = box(e);
     if (r.width < 12 || r.height < 12 || e.disabled || (e.getAttribute('aria-hidden') === 'true' && !(e.matches('a') && e.querySelector(PIC))) || !drawn(e)) return 0;
-    let { left, right, top, bottom } = r, free = false;
+    let { left, right, top, bottom } = r, free = false, fixed = false, rolls = false;
     for (let p = e.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
       const s = getComputedStyle(p);
-      if (s.position === 'fixed') break;
+      if (s.position === 'fixed') { fixed = true; break; }
       if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
       const b = box(p);
       if (/auto|scroll/.test(s.overflowX) && p.scrollWidth > p.clientWidth + 4) { free = true; [left, right] = [b.left, b.right]; }
       else if (s.overflowX !== 'visible') { left = Math.max(left, b.left); right = Math.min(right, b.right); }
-      if (/auto|scroll/.test(s.overflowY) && p.scrollHeight > p.clientHeight + 4) [top, bottom] = [b.top, b.bottom];
+      if (/auto|scroll/.test(s.overflowY) && p.scrollHeight > p.clientHeight + 4) { rolls = true; [top, bottom] = [b.top, b.bottom]; }
       else if (s.overflowY !== 'visible') { top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); }
       if (right <= left || bottom <= top) return 0;
     }
+    // Above the page, where nothing scrolls to: "Skip navigation", which only comes when it has the focus.
+    if (!rolls && r.bottom + (fixed ? 0 : scrollY) <= 0) return 0;
     if (!free) { left = Math.max(left, 0); right = Math.min(right, innerWidth); }
     return Math.max(0, Math.min(1, (right - left) / r.width)) * Math.max(0, Math.min(1, (bottom - top) / r.height));
   }
@@ -266,10 +268,67 @@
       const r = box(e), room = innerHeight * 0.12;
       const off = r.top < room || r.bottom > innerHeight - room || r.left < 0 || r.right > innerWidth;
       if (off && !watching()) e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+      const f = field();
+      if (f && !parts(f).includes(e)) f.blur(); // what is typed goes to the box that is marked, or nowhere
       if (!e.matches('input,textarea,select')) e.focus({ preventScroll: true });
     }
     until = performance.now() + 700;
     follow();
+  }
+
+  // The box the page takes text in now. The PC only learns which one it is, what kind it is and what it asks for; of a
+  // search also what stands in it.
+  const takes = (e) => !!e && !e.readOnly && !e.disabled && (e.matches('textarea') || (e.matches('input') && /^(text|search|email|password|tel|number|url)$/.test(e.type)));
+  function field() {
+    let e = document.activeElement;
+    while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+    return takes(e) && box(e).width ? e : null;
+  }
+  // A code often has a box for every figure; together they count as one.
+  function parts(e) {
+    if (e.maxLength !== 1) return [e];
+    const every = [...(e.form || document).querySelectorAll('input')].filter((i) => i.maxLength === 1 && i.type === e.type && takes(i) && drawn(i));
+    return every.includes(e) ? every : [e];
+  }
+  function kind(e) {
+    if (e.type === 'password' || e.type === 'email') return e.type;
+    if (/^(tel|number)$/.test(e.type) || /^(tel|numeric|decimal)$/.test(e.inputMode)) return 'number';
+    const says = ['role', 'name', 'id', 'placeholder', 'aria-label', 'data-testid'].map((a) => e.getAttribute(a)).join(' ');
+    return e.type === 'search' || e.closest('[role=search]') || /search/i.test(says) ? 'search' : 'text';
+  }
+  // Every box that is chosen gets a number of its own, so that nothing typed for one ends up in another.
+  let typing = null, turn = Math.floor(performance.timeOrigin % 1e9);
+  function chosen() {
+    const e = field();
+    if (e && !(typing && parts(e).includes(typing))) turn++;
+    typing = e;
+    if (!e) return null;
+    const k = kind(e);
+    return { n: turn, kind: k, hint: e.placeholder || e.getAttribute('aria-label') || e.labels?.[0]?.innerText || '', text: k === 'search' ? e.value : '' };
+  }
+  function type(n, s) {
+    if (chosen()?.n !== n) return {};
+    const e = field(), every = parts(e);
+    if (!every.includes(cur)) mark(every[0]);
+    const put = (i, t) => { if (i.value === t) return; i.focus({ preventScroll: true }); i.select(); document.execCommand(t ? 'insertText' : 'delete', false, t); };
+    if (every.length > 1) {
+      every.forEach((i, at) => put(i, s[at] || ''));
+      every[Math.min(s.length, every.length - 1)].focus({ preventScroll: true });
+    } else put(e, s);
+    until = performance.now() + 700;
+    follow();
+    return { done: true };
+  }
+  // The end of a search; in a form first the next box that is still empty.
+  function enter(n) {
+    if (chosen()?.n !== n) return {};
+    const e = field(), own = parts(e);
+    if (kind(e) !== 'search' && e.form) {
+      const every = [...e.form.querySelectorAll('input,textarea')].filter((i) => takes(i) && drawn(i) && box(i).width > 12);
+      const more = every.slice(every.indexOf(own[own.length - 1]) + 1).find((i) => !i.value);
+      if (more) { mark(more); more.focus({ preventScroll: true }); return { done: true }; }
+    }
+    return { key: 'Enter' };
   }
 
   const video = () => [...document.querySelectorAll('video')].sort((a, b) => box(b).width * box(b).height - box(a).width * box(a).height)[0];
@@ -307,12 +366,14 @@
 
   let place = ''; // the address at the last arrow
   let seen = false; // whether the page has drawn anything
-  function answer(k) {
+  function answer(k, n, s) {
+    if (k === 'type') return type(n, String(s));
+    if (k === 'enter') return enter(n);
     const v = video();
     if (k === 'state') {
       seen ||= performance.getEntriesByName('first-contentful-paint').length > 0;
       const tube = /(^|\.)youtube\.com$/.test(location.hostname) && location.pathname === '/watch';
-      return { seen, play: !!v && !v.paused && !v.ended, watch: watching(), title: document.title, fill: tube && !document.fullscreenElement && !!v && v.readyState > 2 && !v.paused };
+      return { seen, play: !!v && !v.paused && !v.ended, watch: watching(), title: document.title, box: chosen(), fill: tube && !field() && !document.fullscreenElement && !!v && v.readyState > 2 && !v.paused };
     }
     if (k === 'play') { if (v) v.paused ? v.play().catch(() => {}) : v.pause(); return { done: true }; }
     tapped = performance.now();
@@ -327,7 +388,7 @@
         setTimeout(() => {
           if (ground() !== g || location.href !== at || document.fullscreenElement) return;
           const x = [...g.querySelectorAll('button,[role=button]')].find((e) => /close|dismiss/i.test(`${e.dataset.testid} ${e.getAttribute('aria-label')} ${e.className}`) && !huge(e) && drawn(e));
-          if (x) x.click(); else if (!g.matches('dialog,[role]')) history.back();
+          if (x) { x.click(); asked = listed = -1; } else if (!g.matches('dialog,[role]')) history.back();
         }, 450);
         return { done: true, key: 'Escape' };
       }
@@ -358,7 +419,9 @@
     place = location.href;
     behind();
     home();
+    if (!cur && field() && drawn(field())) cur = field();
     if (k === 'ok') {
+      if (cur === typing) typing = null; // asked for once more
       if (!cur) { mark(first()); return {}; }
       const p = point(cur), r = box(cur);
       if (p) { for (const t of [350, 900, 2000]) setTimeout(behind, t); return { tap: p }; }
@@ -376,5 +439,5 @@
     if (bar && cur) { const r = box(cur); return { hover: [r.left + r.width / 2, r.top + r.height / 2] }; }
     return away;
   }
-  Object.defineProperty(window, '__redDeck', { value: (k) => { try { return answer(k); } catch (e) { return { error: String(e) }; } } });
+  Object.defineProperty(window, '__redDeck', { value: (k, n, s) => { try { return answer(k, n, s); } catch (e) { return { error: String(e) }; } } });
 })();

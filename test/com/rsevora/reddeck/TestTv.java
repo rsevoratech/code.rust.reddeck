@@ -60,6 +60,83 @@ public final class TestTv {
         if (!ok) System.out.println("      last: " + Files.readAllLines(log).subList(Math.max(0, Files.readAllLines(log).size() - 3), Files.readAllLines(log).size()));
     }
 
+    /** Waits until a text box is chosen, or none any more. */
+    static JSONObject box(String kind) throws InterruptedException {
+        JSONObject now = new JSONObject(p.tv);
+        Predicate<JSONObject> is = m -> kind == null ? m.isNull("box") : !m.isNull("box") && m.getJSONObject("box").getString("kind").equals(kind);
+        if (!is.test(now)) now = tv(3000, is);
+        TestPhone.check(kind == null ? "the phone is told that no text box is chosen" : "the phone is told of the box: " + kind, now != null);
+        return now == null || kind == null ? new JSONObject().put("n", 0) : now.getJSONObject("box");
+    }
+
+    /** From the top of the home page down to the first film, whatever stands above it. */
+    static JSONObject film() throws InterruptedException {
+        keys("home");
+        for (int i = 0; i < 5; i++) {
+            Thread.sleep(300);
+            p.wait("none", 100); // takes in what the PC said meanwhile
+            JSONObject m = new JSONObject(p.tv);
+            if (!m.isNull("film")) return m;
+            keys("down");
+        }
+        return null;
+    }
+
+    static boolean never(String... what) throws Exception {
+        Thread.sleep(1500); // the title is looked at every 1.2 seconds
+        return Files.readAllLines(log).stream().noneMatch(s -> java.util.Arrays.stream(what).anyMatch(s::contains));
+    }
+
+    static void typing() throws Exception {
+        keys("right", "ok");
+        JSONObject b = box("search");
+        long n = b.getLong("n");
+        TestPhone.check("with what it asks for", b.optString("hint").equals("Search films") && b.optString("text").isEmpty());
+        long from = System.currentTimeMillis();
+        String odd = "night's \"\\ \u0c95\u0ca8\u0ccd\u0ca8\u0ca1 </script>";
+        for (int i = 1; i <= odd.length(); i++) p.link.type(n, odd.substring(0, i));
+        TestPhone.check("text shows on the TV as it is typed (" + (says("page box q " + odd, 4000) >= 0 ? System.currentTimeMillis() - from : -1) + " ms)", last().equals("page box q " + odd));
+        keep("typed");
+        p.link.type(n - 1, "wrong");
+        p.link.type(n, "x".repeat(201));
+        p.link.type(n, "two\nlines");
+        TestPhone.check("text for another box, too long or in lines goes nowhere", never("wrong", "xxxx", "lines"));
+        p.link.type(n, "");
+        TestPhone.check("it can be cleared", says("page box q empty", 3000) >= 0);
+        p.link.type(n, "night");
+        says("page box q night", 3000);
+        p.link.enter(n);
+        TestPhone.check("the end of a search is a real Enter", says("page enter q real", 3000) >= 0);
+        keys("down");
+        box(null);
+        p.link.type(n, "lost");
+        TestPhone.check("after an arrow nothing is typed any more", never("lost"));
+        keys("ok");
+        b = box("text");
+        p.link.type(b.getLong("n"), "a@b.c");
+        TestPhone.check("a name is typed", b.optString("hint").equals("Email or number") && says("page box mail a@b.c", 3000) >= 0);
+        p.link.enter(b.getLong("n"));
+        b = box("password"); // the next empty box of the form
+        p.link.type(b.getLong("n"), "se");
+        p.link.type(b.getLong("n"), "secret-1");
+        TestPhone.check("and a password", says("page box pass secret-1", 3000) >= 0);
+        p.link.enter(b.getLong("n"));
+        TestPhone.check("the last box ends with Enter", says("page enter pass real", 3000) >= 0);
+        TestPhone.check("the PC tells and writes down nothing of it", !p.tv.contains("secret") && !p.tv.contains("a@b") && Files.readAllLines(log).stream().noneMatch(s -> !s.startsWith("page ") && (s.contains("secret") || s.contains("a@b") || s.contains("night"))));
+        keys("down", "ok");
+        b = box("number");
+        for (String s : new String[] {"1", "12", "123", "1234"}) {
+            p.link.type(b.getLong("n"), s);
+            Thread.sleep(120);
+        }
+        TestPhone.check("a code goes into its four boxes", says("page box code 1234", 3000) >= 0);
+        p.link.type(b.getLong("n"), "19");
+        TestPhone.check("and can be put right", says("page box code 19", 3000) >= 0);
+        keep("code");
+        keys("ok");
+        TestPhone.check("OK on a box asks for the text once more", tv(3000, m -> !m.isNull("box") && m.getJSONObject("box").getLong("n") != 0) != null);
+    }
+
     static String last() throws Exception {
         return Files.readAllLines(log).get(read - 1);
     }
@@ -88,6 +165,7 @@ public final class TestTv {
         p = new TestPhone.Phone(Link.Pc.fromQr(new String(Files.readAllBytes(dir.resolve("qr.txt")), "UTF-8")));
         TestPhone.check("the phone is told that TV mode is closed", tv(8000, m -> !m.getBoolean("on")) != null);
         for (String k : new String[] {"ok", "home", "https://example.com", "down"}) p.link.tv(k);
+        p.link.type(1, "x");
         TestPhone.check("no key but the first starts it", tv(1500, m -> m.getBoolean("on")) == null && !Files.exists(log));
 
         p.link.tv("open");
@@ -98,11 +176,17 @@ public final class TestTv {
         keep("home");
         JSONObject m = new JSONObject(p.tv);
         TestPhone.check("the phone has the services in their colours", m.getJSONArray("apps").length() == 4 && m.getJSONArray("apps").getJSONArray(2).getString(0).equals("Netflix"));
-        keys("down");
-        m = tv(3000, x -> !x.isNull("film"));
+        m = film();
         TestPhone.check("the phone is told which film is chosen", m != null && m.getString("at").equals("home") && m.getString("name").startsWith("Test"));
         keep("films");
-        keys("up", "right", "right");
+        keys("ok");
+        keep("page");
+        TestPhone.check("OK opens the film's page and plays nothing yet", new JSONObject(p.tv).getString("at").equals("home") && Files.readAllLines(log).stream().noneMatch(s -> s.startsWith("film")));
+        String one = m.getString("name");
+        keys("down", "ok");
+        m = tv(3000, x -> !x.isNull("film") && !x.getString("name").equals(one));
+        TestPhone.check("the other film of its set is on it", m != null && m.getString("name").startsWith("Test"));
+        keys("back", "home", "right", "right");
         m = tv(3000, x -> x.optInt("n", -1) == 2);
         TestPhone.check("and which service", m != null && m.getString("at").equals("home") && m.getString("name").equals("Netflix"));
         keep("row");
@@ -198,10 +282,21 @@ public final class TestTv {
         Thread.sleep(400);
         p.link.tv("ok");
         TestPhone.check("and on to the next picture, past the small button", says("page clicked q", 4000) >= 0 && !last().contains("-"));
+        keys("back");
+        TestPhone.check("back to the first page", says("page Test service", 6000) >= 0 || says("page ", 100) >= 0);
+        Thread.sleep(800);
+        keys("right", "up", "left", "left", "left", "left", "left", "right", "right", "right", "right", "right", "ok");
+        TestPhone.check("a page with text boxes", says("page Boxes", 6000) >= 0);
+        Thread.sleep(600);
+        typing();
+        long n = new JSONObject(p.tv).isNull("box") ? 0 : new JSONObject(p.tv).getJSONObject("box").getLong("n");
         keys("home");
         TestPhone.check("and then the service", at(5000, "home"));
+        p.link.type(n, "lost");
+        TestPhone.check("at home nothing is typed", says("typed", 700) < 0 && new JSONObject(p.tv).isNull("box"));
 
-        keys("down", "ok");
+        film();
+        keys("ok", "ok");
         m = tv(4000, x -> x.optString("at").equals("film"));
         TestPhone.check("a film of one's own opens", m != null && m.getBoolean("play") && m.getString("name").startsWith("Test"));
         t = p.until("vlc", 8000, x -> x.getBoolean("on") && !x.optString("film").isEmpty());
@@ -227,8 +322,8 @@ public final class TestTv {
         p.link.tv("back");
         TestPhone.check("Back leaves it while it is still on its way", at(3000, "home"));
         Thread.sleep(500);
-        keys("down");
-        p.link.tv("ok"); // the same film, left again at once
+        film();
+        p.link.tv("play"); // the same film, left again at once
         Thread.sleep(150);
         p.link.tv("back");
         boolean stays = false;
@@ -240,6 +335,10 @@ public final class TestTv {
         keys("louder", "quieter");
         List<String> hand = Files.readAllLines(dir.resolve("hand.txt"));
         TestPhone.check("louder and quieter", hand.contains("Louder") && hand.contains("Quieter"));
+        for (int i = 41; i <= 73; i++) p.link.loud(i);
+        TestPhone.check("the volume can be dragged, and the phone is told", tv(3000, x -> x.optInt("vol", -1) == 73) != null && Files.readAllLines(dir.resolve("hand.txt")).contains("Loud(73)"));
+        p.link.loud(101);
+        TestPhone.check("but not beyond its line", tv(700, x -> x.optInt("vol", -1) != 73) == null);
         Thread.sleep(500);
         keep("again");
 
