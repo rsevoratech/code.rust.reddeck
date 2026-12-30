@@ -4,19 +4,24 @@
 //! pointer of a program out of its own questions (administrator rights) and the lock screen.
 use serde_json::Value;
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromPoint};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, PostMessageW, SetCursorPos, WM_APP};
+
+/// What the window of TV mode is told after its pointer was moved.
+pub const MOVED: u32 = WM_APP + 2;
 
 /// The complete list of what the remote can do.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Do {
     /// Ten-thousandths of the width of the monitor the pointer is on.
     By(i32, i32),
+    /// To the middle of the TV, where one finds it. Only TV mode has one.
+    Middle,
     /// 120 is one notch of a wheel.
     Wheel(i32),
     /// One step larger (1) or smaller (-1).
@@ -36,6 +41,7 @@ impl Do {
         let n = |k: &str, most: i64| Some(v[k].as_i64()?.clamp(-most, most) as i32);
         Some(match v["a"].as_str()? {
             "by" => Do::By(n("x", 5000)?, n("y", 5000)?),
+            "middle" => Do::Middle,
             "wheel" => Do::Wheel(n("y", 1200)?),
             "in" => Do::Zoom(1),
             "out" => Do::Zoom(-1),
@@ -58,6 +64,10 @@ struct State {
 
 pub struct Hand {
     pub on: AtomicBool,
+    /// The window of TV mode while that is on, else 0. The pointer then stays on the TV.
+    pub tv: AtomicIsize,
+    /// Whether that window knows already that the pointer was moved.
+    pub told: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -84,7 +94,24 @@ fn zoom(step: i32) {
     }
 }
 
-/// Where the pointer goes: over to another monitor, but not beyond the edge of the last one.
+/// Where the pointer comes to from `p` on a screen this large. Parts of a point wait for the next time.
+fn goes(rest: &mut (f64, f64), p: POINT, r: &RECT, x: i32, y: i32) -> POINT {
+    let one = (r.right - r.left) as f64 / 10_000.0;
+    let (dx, dy) = (rest.0 + x as f64 * one, rest.1 + y as f64 * one);
+    *rest = (dx.fract(), dy.fract());
+    POINT { x: p.x + dx as i32, y: p.y + dy as i32 }
+}
+
+fn within(p: POINT, r: &RECT) -> POINT {
+    POINT { x: p.x.clamp(r.left, r.right - 1), y: p.y.clamp(r.top, r.bottom - 1) }
+}
+
+fn place(to: POINT) {
+    let _ = unsafe { SetCursorPos(to.x, to.y) };
+    mouse(&[(MOUSEEVENTF_MOVE, 0)]); // counts as the user being here, so the screen stays on
+}
+
+/// Over to another monitor, but not beyond the edge of the last one.
 fn moved(rest: &mut (f64, f64), x: i32, y: i32) {
     unsafe {
         let mut p = POINT::default();
@@ -93,21 +120,14 @@ fn moved(rest: &mut (f64, f64), x: i32, y: i32) {
             return;
         }
         let r = m.rcMonitor;
-        let one = (r.right - r.left) as f64 / 10_000.0;
-        let (dx, dy) = (rest.0 + x as f64 * one, rest.1 + y as f64 * one);
-        *rest = (dx.fract(), dy.fract());
-        let mut to = POINT { x: p.x + dx as i32, y: p.y + dy as i32 };
-        if MonitorFromPoint(to, MONITOR_DEFAULTTONULL).is_invalid() {
-            to = POINT { x: to.x.clamp(r.left, r.right - 1), y: to.y.clamp(r.top, r.bottom - 1) };
-        }
-        let _ = SetCursorPos(to.x, to.y);
-        mouse(&[(MOUSEEVENTF_MOVE, 0)]); // counts as the user being here, so the screen stays on
+        let to = goes(rest, p, &r, x, y);
+        place(if MonitorFromPoint(to, MONITOR_DEFAULTTONULL).is_invalid() { within(to, &r) } else { to });
     }
 }
 
 impl Hand {
     pub fn new(on: bool) -> Arc<Hand> {
-        Arc::new(Hand { on: AtomicBool::new(on), state: Mutex::new(State { rest: (0.0, 0.0), held: false, last: Instant::now() }) })
+        Arc::new(Hand { on: AtomicBool::new(on), tv: AtomicIsize::new(0), told: AtomicBool::new(false), state: Mutex::new(State { rest: (0.0, 0.0), held: false, last: Instant::now() }) })
     }
 
     pub fn act(self: &Arc<Hand>, what: Do) {
@@ -134,8 +154,22 @@ impl Hand {
             let _ = std::fs::OpenOptions::new().create(true).append(true).open(f).and_then(|mut f| writeln!(f, "{what:?}"));
             return;
         }
+        if let Some((h, r)) = self.screen() {
+            let mut p = POINT::default();
+            match what {
+                Do::By(x, y) if unsafe { GetCursorPos(&mut p) }.is_ok() => place(within(goes(&mut s.rest, p, &r, x, y), &r)),
+                Do::Middle => place(POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }),
+                _ => {}
+            }
+            // One message is enough for all that is moved until it is read.
+            if matches!(what, Do::By(..) | Do::Middle) && !self.told.swap(true, SeqCst) {
+                let _ = unsafe { PostMessageW(Some(h), MOVED, WPARAM(0), LPARAM(0)) };
+            }
+        }
         match what {
+            Do::By(..) | Do::Middle if self.tv.load(SeqCst) != 0 => {}
             Do::By(x, y) => moved(&mut s.rest, x, y),
+            Do::Middle => {}
             Do::Wheel(n) => mouse(&[(MOUSEEVENTF_WHEEL, n)]),
             Do::Zoom(step) => zoom(step),
             Do::Click => mouse(&[(MOUSEEVENTF_LEFTDOWN, 0), (MOUSEEVENTF_LEFTUP, 0)]),
@@ -144,6 +178,13 @@ impl Hand {
             Do::Menu => mouse(&[(MOUSEEVENTF_RIGHTDOWN, 0), (MOUSEEVENTF_RIGHTUP, 0)]),
             Do::Back => mouse(&[(MOUSEEVENTF_XDOWN, 1), (MOUSEEVENTF_XUP, 1)]),
         }
+    }
+
+    /// The window of TV mode and where it is.
+    fn screen(&self) -> Option<(HWND, RECT)> {
+        let h = HWND(self.tv.load(SeqCst) as _);
+        let mut r = RECT::default();
+        (!h.is_invalid() && unsafe { GetWindowRect(h, &mut r) }.is_ok() && r.right > r.left && r.bottom > r.top).then_some((h, r))
     }
 
     pub fn let_go(self: &Arc<Hand>) {
@@ -166,10 +207,25 @@ mod tests {
         assert_eq!(p(json!({"a": "by", "x": 12, "y": -3})), Some(Do::By(12, -3)));
         assert_eq!(p(json!({"a": "by", "x": 9_000_000_000i64, "y": 0})), Some(Do::By(5000, 0)));
         assert_eq!(p(json!({"a": "wheel", "y": -99999})), Some(Do::Wheel(-1200)));
+        assert_eq!(p(json!({"a": "middle"})), Some(Do::Middle));
         assert_eq!((p(json!({"a": "in"})), p(json!({"a": "out", "y": 50}))), (Some(Do::Zoom(1)), Some(Do::Zoom(-1))));
         for no in [json!({"a": "by", "x": 1}), json!({"a": "by", "x": 1.5, "y": 0}), json!({"a": "key", "k": "a"}), json!({}), json!({"a": "text", "s": "x"})] {
             assert_eq!(p(no), None);
         }
+    }
+    #[test]
+    fn on_the_tv_it_stays_on_the_tv() {
+        let (r, mut rest) = (RECT { left: -2560, top: 0, right: 0, bottom: 1440 }, (0.0, 0.0));
+        let mut p = POINT { x: -1280, y: 720 };
+        for _ in 0..10 {
+            p = within(goes(&mut rest, p, &r, 3, 0), &r); // 0.768 of a point each
+        }
+        assert_eq!((p.x, p.y), (-1273, 720));
+        let far = within(goes(&mut rest, p, &r, 5000, -5000), &r);
+        assert_eq!((far.x, far.y), (-1, 0));
+        // From another monitor it comes to the nearest edge.
+        let back = within(goes(&mut rest, POINT { x: 900, y: 2000 }, &r, 0, 0), &r);
+        assert_eq!((back.x, back.y), (-1, 1439));
     }
     /// Moves the real pointer a little and back: cargo test pointer -- --ignored
     #[test]

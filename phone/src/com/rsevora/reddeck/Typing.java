@@ -28,6 +28,8 @@ final class Typing {
     private final MainActivity app;
     private final TextView title, under, note;
     private final EditText text;
+    private final LinearLayout figures;
+    private final boolean wide;
     /** The box typed for now, and the one that was left for the arrows; 0 for none. */
     private long box, left;
     private String kind = "", was = "";
@@ -87,6 +89,17 @@ final class Typing {
         field.addView(text, new LinearLayout.LayoutParams(0, -1, 1));
         field.addView(ui.button(R.drawable.ic_close, "Clear", 48, 22, 0, Ui.SOFT, v -> text.setText("")), ui.box(48, 48));
         l.addView(field, ui.margins(ui.box(-1, wide ? 60 : 68), 0, wide ? 8 : 22, 0, 0));
+        // Figures without looking for them on the keyboard. Sideways there is no room, and a number has them anyway.
+        figures = ui.row();
+        for (int i = 1; i <= 10; i++) {
+            String s = String.valueOf(i % 10);
+            TextView t = ui.text(s, 21, Ui.INK, ui.medium, 1);
+            t.setGravity(Gravity.CENTER);
+            ui.press(t, Ui.GLASS, 14, s, v -> figure(s));
+            figures.addView(t, ui.margins(new LinearLayout.LayoutParams(0, -1, 1), i == 1 ? 0 : 5, 0, 0, 0));
+        }
+        l.addView(figures, ui.margins(ui.box(-1, 50), 0, 14, 0, 0));
+        this.wide = wide;
         if (!wide) l.addView(ui.text("It shows on the TV as you type.", 17, Ui.SOFT, ui.normal, 1), ui.margins(ui.box(-1, -2), 0, 20, 0, 0));
         l.addView(new View(app), new LinearLayout.LayoutParams(1, 0, 1));
 
@@ -105,6 +118,12 @@ final class Typing {
         view.setBackgroundColor(Ui.BASE);
         view.setClickable(true); // nothing behind it can be touched
         Ui.show(view, false);
+    }
+
+    /** Puts a figure where the cursor is. */
+    private void figure(String s) {
+        int a = Math.max(0, text.getSelectionStart()), b = Math.max(0, text.getSelectionEnd());
+        text.getText().replace(Math.min(a, b), Math.max(a, b), s);
     }
 
     boolean open() {
@@ -126,11 +145,12 @@ final class Typing {
         left = 0;
         kind = b.optString("kind");
         String hint = b.optString("hint");
-        title.setText(kind.equals("search") ? "Search" : kind.equals("password") ? "Password" : hint.isEmpty() ? "Type" : hint);
+        title.setText(kind.equals("search") ? "Search" : kind.equals("password") ? "Password" : kind.equals("pin") ? "PIN" : hint.isEmpty() ? "Type" : hint);
         under.setText(service + " on the TV");
         note.setText("Goes only into " + service + " on the TV, never into Windows. Red Deck keeps none of it.");
-        boolean search = kind.equals("search");
-        text.setInputType(kind.equals("number") ? InputType.TYPE_CLASS_PHONE
+        boolean search = kind.equals("search"), secret = kind.equals("password") || kind.equals("pin");
+        Ui.show(figures, !wide && !kind.equals("number") && !kind.equals("pin"));
+        text.setInputType(kind.equals("number") ? InputType.TYPE_CLASS_PHONE : kind.equals("pin") ? InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD
                 : InputType.TYPE_CLASS_TEXT | (search ? 0 : kind.equals("password") ? InputType.TYPE_TEXT_VARIATION_PASSWORD
                 : kind.equals("email") ? InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
         text.setImeOptions((search ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_NEXT) | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
@@ -138,7 +158,7 @@ final class Typing {
         text.setTypeface(ui().medium); // a password's kind of text brings its own
         if (!again) put(was.isEmpty() ? b.optString("text") : was);
         was = "";
-        if (kind.equals("password")) app.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (secret) app.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         else app.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         Ui.show(view, true);
         text.requestFocus();

@@ -117,7 +117,6 @@ public final class MainActivity extends Activity {
         public void onReceive(Context c, Intent i) {
             // On a charger it is a deck and stays lit; on battery the phone sleeps as usual.
             if (i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0) {
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 if (!plugged) {
                     plugged = true;
                     touched();
@@ -126,8 +125,8 @@ public final class MainActivity extends Activity {
                 plugged = false;
                 rest(false);
                 touched();
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             }
+            lit();
         }
     };
 
@@ -317,6 +316,27 @@ public final class MainActivity extends Activity {
     void touched() {
         main.removeCallbacks(sleep);
         if (plugged && seen) main.postDelayed(sleep, restAfter);
+    }
+
+    /** When the phone was last pointed with, which needs no finger. Its screen stays on for a while then. */
+    private long pointedAt;
+    private static final int POINTED = 60_000;
+    private final Runnable lit = this::lit;
+
+    void pointed() {
+        long now = SystemClock.elapsedRealtime();
+        if (pointedAt != 0 && now - pointedAt < 1000) return;
+        pointedAt = now;
+        touched();
+        lit();
+        main.removeCallbacks(lit);
+        main.postDelayed(lit, POINTED + 100);
+    }
+
+    private void lit() {
+        boolean on = plugged || pointedAt != 0 && SystemClock.elapsedRealtime() - pointedAt < POINTED;
+        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     private void rest(boolean on) {

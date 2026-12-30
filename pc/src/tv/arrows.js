@@ -6,6 +6,7 @@
   const box = (e) => e.getBoundingClientRect();
   const PIC = 'img,picture,[style*="background-image"]';
   let cur = null, last = null, under = null, where = null, ring = null, tapped = 0, bar = 0;
+  let aimed = -1e9, bare = false; // when the PC last drew a pointer of its own, and whether the pointer is over nothing
 
   const drawn = (e) => !e.checkVisibility || e.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true });
 
@@ -79,8 +80,8 @@
   function choices() {
     const g = ground();
     const at = g.matches?.('video') ? g.parentElement : g, known = [...at.querySelectorAll(WHAT)].filter((e) => e.matches('video') || !huge(e));
-    // While a film runs its buttons are all there is to choose.
-    return bar ? known : [...single(known), ...loose(at)];
+    // While a film runs its buttons are all there is to choose, or what one of them has opened.
+    return bar ? menu ? extra(known) : buttons(known) : [...single(known), ...loose(at)];
   }
 
   const large = (r) => r.width >= 90 && r.height >= 60;
@@ -237,7 +238,7 @@
       setTimeout(() => { if (cur || watching()) return; if (home()) { mark(cur); return; } if (place !== location.href) last = null; if (!last) return; const e = first(); if (e && Math.hypot(box(e).left + box(e).width / 2 - last[0], box(e).top + box(e).height / 2 - last[1]) < 300) mark(e); }, 350);
     }
     const r = cur && box(cur);
-    if (!r || !r.width) { ring.style.opacity = '0'; return; }
+    if (!r || !r.width || bare) { ring.style.opacity = '0'; return; }
     last = [r.left + r.width / 2, r.top + r.height / 2];
     ring.style.opacity = '1';
     ring.style.width = r.width + 14 + 'px';
@@ -284,15 +285,18 @@
     while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
     return takes(e) && box(e).width ? e : null;
   }
-  // A code often has a box for every figure; together they count as one.
+  // A code often has a box for every figure; together they count as one. Not every page says that only one fits.
   function parts(e) {
-    if (e.maxLength !== 1) return [e];
-    const every = [...(e.form || document).querySelectorAll('input')].filter((i) => i.maxLength === 1 && i.type === e.type && takes(i) && drawn(i));
-    return every.includes(e) ? every : [e];
+    const r = box(e), one = e.maxLength === 1;
+    if (!one && r.width > 90) return [e];
+    const every = [...(e.form || document).querySelectorAll('input')].filter((i) => { const b = box(i); return i.type === e.type && takes(i) && drawn(i) && (one ? i.maxLength === 1 : Math.abs(b.width - r.width) < 3 && Math.abs(b.top - r.top) < 3); });
+    return every.includes(e) && (one || every.length > 3) ? every : [e];
   }
   function kind(e) {
-    if (e.type === 'password' || e.type === 'email') return e.type;
-    if (/^(tel|number)$/.test(e.type) || /^(tel|numeric|decimal)$/.test(e.inputMode)) return 'number';
+    if (e.type === 'email') return 'email';
+    const figures = /^(tel|number)$/.test(e.type) || /^(tel|numeric|decimal)$/.test(e.inputMode) || /^\^?(\\d|\[0-9\])/.test(e.pattern);
+    if (e.type === 'password') return figures || parts(e).length > 1 ? 'pin' : 'password';
+    if (figures) return 'number';
     const says = ['role', 'name', 'id', 'placeholder', 'aria-label', 'data-testid'].map((a) => e.getAttribute(a)).join(' ');
     return e.type === 'search' || e.closest('[role=search]') || /search/i.test(says) ? 'search' : 'text';
   }
@@ -331,22 +335,162 @@
     return { key: 'Enter' };
   }
 
-  const video = () => [...document.querySelectorAll('video')].sort((a, b) => box(b).width * box(b).height - box(a).width * box(a).height)[0];
-  // A film fills the screen; a moving picture on top of a long page does not count.
+  const video = () => { const size = (v) => box(v).width * box(v).height * (drawn(v) ? 1 : 0.01) * (v.paused ? 0.9 : 1); return [...document.querySelectorAll('video')].sort((a, b) => size(b) - size(a))[0]; };
+  // A film fills the screen from side to side, or from top to bottom when it is an old one. A moving picture on top of a
+  // long page does not count, unless it lies over that page or the address says that something is watched here.
   function watching() {
     const v = video();
     if (!v) return false;
     if (document.fullscreenElement) return true;
     const r = box(v);
-    return r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.75 && document.documentElement.scrollHeight <= innerHeight * 1.2;
+    const w = r.width / innerWidth, h = r.height / innerHeight;
+    if (!(w >= 0.9 && h >= 0.55) && !(h >= 0.9 && w >= 0.5)) return false;
+    if (document.documentElement.scrollHeight <= innerHeight * 1.2) return h >= 0.75 || !v.muted || PLAYS.test(location.pathname);
+    if (Math.abs(r.top + r.height / 2 - innerHeight / 2) > innerHeight * 0.15) return false;
+    if (PLAYS.test(location.pathname)) return true;
+    for (let p = v.parentElement; p && p !== document.body; p = p.parentElement) if (huge(p) && getComputedStyle(p).position === 'fixed') return true;
+    return false;
   }
+  const PLAYS = /\/(watch|play|player)(\/|$)/i;
+
+  // The buttons of a film: what can be seen and reached. The film itself is none, nor is the knob on its time bar.
+  const wide = (e) => { const r = box(e); return r.width > innerWidth * 0.4 && r.height < 70; };
+  function buttons(known) {
+    const on = known.filter((e) => !e.matches('video') && !huge(e) && box(e).width >= 12 && drawn(e) && point(e));
+    return on.filter((e) => !on.some((o) => o !== e && o.contains(e) && wide(o)));
+  }
+  const known = () => { const g = ground(); return [...(g.matches?.('video') ? g.parentElement : g).querySelectorAll(WHAT)]; };
+
+  // What a button has opened, as the list of subtitles: everything to choose that was not there before.
+  let menu = null; // the button, and what there was before it
+  let press = null; // the button the pointer was just laid on
+  const before = (e) => { const all = buttons(known()); return { from: e, all: new Set(all), at: all.map(box) }; };
+  function extra(known, m = menu) {
+    const fresh = buttons(known).filter((e) => !m.all.has(e) && !m.at.some((r) => { const b = box(e); return Math.hypot(r.left + r.width / 2 - b.left - b.width / 2, r.top + r.height / 2 - b.top - b.height / 2) < 14; }));
+    return fresh.filter((e) => !fresh.some((o) => o !== e && o.contains(e)));
+  }
+  function enters(m) {
+    const all = extra(known(), m);
+    if (!all.length) return false;
+    menu = m;
+    listed = -1;
+    const now = (e) => e.matches('[aria-checked=true],[aria-selected=true],[aria-pressed=true],[aria-current=true]') || !!e.parentElement?.querySelector('[alt*=check i],[class*=icon-check i]') && all.filter((o) => e.parentElement.contains(o)).length === 1;
+    mark(all.find(now) || all[0]);
+    return true;
+  }
+  // After something was pressed: goes into what it opened, and back to the button once that is closed.
+  function settle(m) {
+    if (!bar || (menu && menu !== m)) return;
+    listed = -1;
+    if (!menu) { enters(m); return; }
+    if (!extra(known()).length) { menu = null; mark(m.from.isConnected && point(m.from) ? m.from : null); } else if (!cur || !cur.isConnected || !point(cur)) enters(m);
+  }
+  function ends() {
+    bar = 0;
+    menu = press = null;
+    mark(null);
+    free();
+  }
+  // The keys are for the film then, not for a button that still has the focus.
+  function free() {
+    const e = document.activeElement;
+    if (e && e !== document.body && !field()) e.blur?.();
+  }
+  const send = (key) => { free(); return { key }; };
+  // Keeps the buttons of the film in sight without laying the pointer on one of them.
+  const wake = () => ({ hover: [innerWidth / 2 + Math.random() * 20, innerHeight * 0.5 + Math.random() * 20] });
+
+  // While a film runs the arrows are for the film, as on a TV: left and right go back and forth, OK pauses. Up and down
+  // bring its buttons, which then are chosen; on the time bar left and right are for the film again.
+  function film(k, now) {
+    if (k === 'press') {
+      const e = press?.from, m = press;
+      press = null;
+      if (!e || e !== cur || !bar) return {};
+      // Some open as soon as the pointer is there, and a click would close them again.
+      if (enters(m)) return {};
+      const p = point(e);
+      for (const t of [250, 600, 1200]) setTimeout(settle, t, m);
+      return p ? { tap: p } : {};
+    }
+    press = null;
+    if (!bar) {
+      if (k === 'left') return send('ArrowLeft');
+      if (k === 'right') return send('ArrowRight');
+      if (k === 'ok') return send(' ');
+      ends();
+      bar = now;
+      const come = () => {
+        if (!bar || cur) return;
+        listed = -1;
+        const all = buttons(known()), says = (e) => `${e.getAttribute('aria-label')} ${e.title} ${e.dataset.testid} ${e.className}`;
+        const e = all.filter((e) => box(e).width < 200 && /\b(play|pause)\b|play-?pause|play-button/i.test(says(e))).sort((a, b) => box(b).top - box(a).top)[0]
+          || best(all, (r) => r.bottom > innerHeight * 0.55 ? Math.abs(r.left + r.width / 2 - innerWidth / 2) - r.top : null) || best(all, (r) => r.top);
+        if (e) mark(e);
+      };
+      for (const t of [150, 350, 800]) setTimeout(come, t);
+      // Over after a while, or as soon as the page has put its buttons away.
+      setTimeout(function off() { const since = performance.now() - bar; if (!bar) return; if (since > (menu ? 15000 : 5900) || (since > 1500 && cur && !drawn(cur))) ends(); else setTimeout(off, 500); }, 1500);
+      return wake();
+    }
+    bar = now;
+    listed = -1;
+    if (menu && !extra(known()).length) { const f = menu.from; menu = null; mark(f.isConnected && point(f) ? f : null); }
+    if (cur && (!cur.isConnected || !point(cur))) cur = null;
+    if (!cur) { if (menu) enters(menu); else mark(best(all(), (r) => last ? Math.hypot(r.left + r.width / 2 - last[0], r.top + r.height / 2 - last[1]) : -r.top)); if (k !== 'ok') return cur && menu ? on(cur) : wake(); }
+    if (!cur) return wake();
+    if (k === 'ok') {
+      if (wide(cur)) return send(' '); // a click on the time bar would jump to its middle
+      const p = point(cur);
+      if (menu) { const m = menu; for (const t of [250, 600, 1200]) setTimeout(settle, t, m); return { tap: p }; }
+      press = before(cur);
+      return { hover: p, then: 'press' };
+    }
+    if (!menu && wide(cur) && (k === 'left' || k === 'right')) return send(k === 'left' ? 'ArrowLeft' : 'ArrowRight');
+    const e = to(k);
+    if (e && !e.slide) mark(e);
+    return menu ? on(cur) : wake(); // what was opened may close when the pointer leaves it
+  }
+  const on = (e) => { const p = point(e); return p ? { hover: p } : {}; };
+
+  // The same for the pointer: the first click on a button that has opened by itself does not close it.
+  let came = null;
+  addEventListener('pointerover', (e) => {
+    const h = e.isTrusted && e.target.closest?.('button,[role=button]');
+    if (!h) came = null; else if (came?.h !== h && !came?.h.contains(h)) came = { h, had: !!h.querySelector(WHAT) };
+  }, { capture: true, passive: true });
+  addEventListener('click', (e) => {
+    const c = came;
+    if (!c || !e.isTrusted || c.had || !c.h.contains(e.target) || !watching()) return;
+    c.had = true;
+    if (c.h.querySelector(WHAT) && holder(e.target) === c.h) { e.stopImmediatePropagation(); e.preventDefault(); }
+  }, true);
 
   // The pointer, and the browser's own frame, are out of the way until somebody moves the pointer.
   const calm = new CSSStyleSheet();
   calm.replaceSync('*{cursor:none!important}:focus,:focus-visible{outline:none!important}');
   const sheets = () => [...document.adoptedStyleSheets].filter((s) => s !== calm);
   function hide() { if (!document.adoptedStyleSheets.includes(calm)) document.adoptedStyleSheets = [...sheets(), calm]; }
-  addEventListener('mousemove', (e) => { if (e.isTrusted && (e.movementX || e.movementY) && performance.now() - tapped > 600 && document.adoptedStyleSheets.includes(calm)) document.adoptedStyleSheets = sheets(); }, { capture: true, passive: true });
+  addEventListener('mousemove', (e) => { if (e.isTrusted && (e.movementX || e.movementY) && performance.now() - tapped > 600 && performance.now() - aimed > 4500 && document.adoptedStyleSheets.includes(calm)) document.adoptedStyleSheets = sheets(); }, { capture: true, passive: true });
+
+  // The pointer: what it would press gets the mark. Nothing is scrolled or focused for that, and a film is left alone.
+  let spot = null, soonest = 0;
+  addEventListener('mousemove', (e) => {
+    const was = spot;
+    spot = [e.clientX, e.clientY, e.screenX, e.screenY];
+    if (!e.isTrusted || !was || (was[2] === e.screenX && was[3] === e.screenY) || performance.now() - tapped < 600) return;
+    if (!soonest) soonest = setTimeout(() => { soonest = 0; over(); }, 70);
+  }, { capture: true, passive: true });
+  addEventListener('scroll', () => { if (bare || performance.now() - aimed < 4500) soonest ||= setTimeout(() => { soonest = 0; over(); }, 120); }, { capture: true, passive: true });
+  function over() {
+    if (!spot || performance.now() - tapped < 600 || watching()) return;
+    const at = document.elementFromPoint(spot[0], spot[1]);
+    let e = at && holder(at);
+    if (at && !e) e = all().find((c) => c.contains(at));
+    if (e && (e.disabled || huge(e) || box(e).width < 12)) e = null;
+    bare = !e;
+    if (e) { cur = e; until = performance.now() + 500; follow(); } else draw();
+  }
 
   function scroller(g) {
     const can = (e) => e.scrollHeight > e.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(e).overflowY);
@@ -376,10 +520,21 @@
       return { seen, play: !!v && !v.paused && !v.ended, watch: watching(), title: document.title, box: chosen(), fill: tube && !field() && !document.fullscreenElement && !!v && v.readyState > 2 && !v.paused };
     }
     if (k === 'play') { if (v) v.paused ? v.play().catch(() => {}) : v.pause(); return { done: true }; }
+    if (k === 'aim') { aimed = n ? performance.now() : -1e9; if (n) hide(); return { done: true }; }
     tapped = performance.now();
+    bare = false;
     hide();
     if (k === 'back') {
-      if (bar) { bar = 0; mark(null); return { done: true }; }
+      if (menu) {
+        // Back to the button, and the pointer away from it; what does not close by that is closed by the button.
+        const m = menu;
+        menu = press = null;
+        bar = performance.now();
+        mark(m.from);
+        setTimeout(() => { if (bar && !menu && extra(known(), m).length) m.from.click(); }, 350);
+        return { ...wake(), done: true };
+      }
+      if (bar) { ends(); return { done: true }; }
       if (document.fullscreenElement) { document.exitFullscreen(); return { done: true }; }
       const g = ground();
       if (g !== document) {
@@ -396,21 +551,10 @@
       return {};
     }
     const now = performance.now();
-    if (watching() && ground() === (document.fullscreenElement || document)) {
-      // While a film runs the arrows are for the film; up and down bring its own buttons, which then can be chosen.
-      if (!bar || now - bar > 6000) {
-        bar = 0;
-        if (cur) mark(null);
-        if (k === 'left') return { key: 'ArrowLeft' };
-        if (k === 'right') return { key: 'ArrowRight' };
-        if (k === 'ok') return { key: ' ' };
-        bar = now;
-        setTimeout(() => { const e = best(all().filter((e) => !e.matches('video')), (r) => r.bottom > innerHeight * 0.55 ? Math.abs(r.left + r.width / 2 - innerWidth / 2) - r.top : null); if (e && bar) mark(e); }, 350);
-        setTimeout(function off() { if (!bar) return; if (performance.now() - bar > 5900) { bar = 0; mark(null); } else setTimeout(off, 500); }, 6000);
-        return { hover: [innerWidth / 2 + Math.random() * 20, innerHeight * 0.8] };
-      }
-      bar = now;
-    } else bar = 0;
+    if (watching() && ground() === (document.fullscreenElement || document)) return film(k, now);
+    if (k === 'press') return {};
+    bar = 0;
+    menu = press = null;
     const g = ground();
     // On a new page the pointer still lies where it pressed last, and would open whatever comes under it.
     const away = k !== 'ok' && place !== location.href ? { hover: [innerWidth - 2, innerHeight - 2] } : {};
@@ -436,7 +580,6 @@
     else if (to) mark(to);
     // An empty page is still loading and stays where it is.
     else if ((cur || last) && (k === 'down' || k === 'up')) { scroller(g).scrollBy({ top: innerHeight * (k === 'down' ? 0.6 : -0.6), behavior: 'smooth' }); until = now + 900; follow(); }
-    if (bar && cur) { const r = box(cur); return { hover: [r.left + r.width / 2, r.top + r.height / 2] }; }
     return away;
   }
   Object.defineProperty(window, '__redDeck', { value: (k, n, s) => { try { return answer(k, n, s); } catch (e) { return { error: String(e) }; } } });

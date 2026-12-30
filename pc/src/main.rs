@@ -7,6 +7,7 @@ mod hand;
 mod hub;
 mod media;
 mod net;
+mod pointer;
 mod setup;
 mod shots;
 mod still;

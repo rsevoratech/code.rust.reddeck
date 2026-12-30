@@ -46,6 +46,12 @@ u i{display:block;height:100%;border-radius:1vw;background:var(--red)}
 .app svg{position:absolute;right:-1vw;bottom:-1.9vw;width:8vw;height:8vw;opacity:.24}
 /* One mark for the whole screen. It has a place of its own; the rows glide beneath it. */
 #mark{left:3.85vw;top:25.79vw;width:23.6vw;height:13.42vw;border:.36vw solid var(--ink);border-radius:1.6vw;transition:transform .22s var(--ease);will-change:transform;display:none}
+#mark{pointer-events:none}
+/* While a pointer is used the card under it has the mark, and the rows stay where they are. */
+.aims #mark{opacity:0}
+.aims .card.sel:not(.over) .pic,.aims .card.sel:not(.over) em{transform:none}
+.card.over .pic{transform:scale(1.05);outline:.36vw solid var(--ink);outline-offset:.36vw}
+.card.over em{color:var(--ink);transform:translateY(.75vw)}
 #mark.app{top:25.9vw;height:8.8vw}
 /* The page of a film. */
 #what{left:5vw;top:7vw;width:64vw;height:21vw;display:flex;flex-direction:column;justify-content:flex-end}
@@ -126,7 +132,7 @@ function card(o){
 /* A row is only made once it comes near, and leaves the page when it is far away. */
 function make(w){
  const e=el('div','row'+(w.more?' more':'')),l=el('div','line');e.style.top=w.y+'vw';e.append(el('h2','',w.name),l);
- w.cards=w.all.map((o,i)=>{const c=card(o);c.onclick=()=>{r=rows.indexOf(w);w.c=i;show();go()};l.append(c);return c});
+ w.cards=w.all.map((o,i)=>{const c=card(o);c.place=[w,i];c.onclick=()=>{adopt();r=rows.indexOf(w);w.c=i;show();go()};l.append(c);return c});
  w.line=l;return w.el=e;
 }
 const key=o=>o.film?o.film.id:o.app?'n'+o.n:'set '+o.set;
@@ -157,10 +163,12 @@ function build(){
  if(set){inside={set:set.set,rows:home,r:h};rows=lay([[set.set,set.films.map(film),true]]);r=back(rows,was)}
  else{inside=null;rows=home;r=h}
  if(page){const f=whole.find(f=>f.id===page.film.id);page=f?{...page,film:f}:null;if(page)page.c=Math.min(page.c,(page.low?others(f):doing(f)).length-1);if(page&&page.c<0){page.low=false;page.c=0}}
- $('rows').replaceChildren();last='';show();
+ clear();show();
 }
-function enter(s){inside={set:s.set,rows,r};rows=lay([[s.set,s.films.map(f=>({film:f})),true]]);r=0;$('rows').replaceChildren();last='';show()}
-function out(){rows=inside.rows;r=inside.r;inside=null;rows.forEach(w=>w.el=null);$('rows').replaceChildren();last='';show()}
+/* The rows are other ones now. */
+function clear(){leave();$('rows').replaceChildren();last=''}
+function enter(s){inside={set:s.set,rows,r};rows=lay([[s.set,s.films.map(f=>({film:f})),true]]);r=0;clear();show()}
+function out(){rows=inside.rows;r=inside.r;inside=null;rows.forEach(w=>w.el=null);clear();show()}
 let later=0,first=true;
 function show(){
  const w=rows[r];if(!w)return;
@@ -168,15 +176,20 @@ function show(){
  if(page)return sheet();
  rows.forEach((o,i)=>{
   if(i>=r-1&&i<=r+2){if(!o.el)make(o);if(!o.el.isConnected)$('rows').append(o.el)}else if(o.el&&(i<r-4||i>r+5)){o.el.remove();o.el=null}
-  if(o.el){o.el.style.opacity=i<r?0:1;o.el.classList.toggle('now',i===r)}
+  if(o.el){o.el.style.opacity=i<r?0:1;o.el.style.pointerEvents=i<r?'none':'';o.el.classList.toggle('now',i===r)}
  });
  w.x=Math.max(0,Math.min(Math.max(w.x,w.c-LINE+1),w.c));
- w.line.style.transform=w.x?`translateX(${-w.x*STEP}vw)`:'';
+ slide(w);
  $('rows').style.transform=`translateY(${-(w.y-(w.more?HEAD:0))}vw)`;
  document.querySelector('.sel')?.classList.remove('sel');w.cards[w.c].classList.add('sel');
- const o=w.all[w.c],f=o.film,m=$('mark');
+ const o=w.all[w.c],m=$('mark');
  m.style.display='block';m.className=o.app?'app':'';m.style.transform=`translateX(${(w.c-w.x)*STEP}vw)`;
- const now=w.name+key(o);if(now===last)return;last=now;
+ if(!$('home').classList.contains('aims'))large(w,o);
+}
+const slide=w=>w.line.style.transform=w.x?`translateX(${-w.x*STEP}vw)`:'';
+/* What is chosen, or lies under the pointer, in large. */
+function large(w,o){
+ const f=o.film,now=w.name+key(o);if(now===last)return;last=now;
  const [t,p]=$('say').children,title=name(o),s=f?seen(f):0;
  t.textContent=title;t.className=title.length>22?'long':'';
  p.lastChild.textContent=f?about(f):o.app?'Opens with your own sign-in':years(o.films);p.firstChild.hidden=!s;p.firstChild.firstChild.style.width=s+'%';
@@ -184,6 +197,44 @@ function show(){
  stop(()=>{behind(o);tell(f?{t:'at',id:f.id}:o.app?{t:'at',n:o.n}:{t:'at'})});
 }
 function stop(f){clearTimeout(later);if(first){first=false;f()}else later=setTimeout(f,90)}
+/* ---- the pointer ---- */
+/* The card under it, where it is, and since when the PC draws one of its own, so that Windows' small one is not needed. */
+let over=null,spot=null,aimed=-1e9,rests=0,edge=0;
+function leave(){clearTimeout(edge);if(over)over.classList.remove('over');over=null;$('home').classList.remove('aims')}
+/* A key goes on from where the pointer was. */
+function adopt(){if(over){const [w,i]=over.place;r=rows.indexOf(w);w.c=i}leave()}
+function hover(t){
+ if(page){
+  const e=t&&t.closest('#do>div,#more .m');if(!e)return;
+  const low=e.className==='m',c=[...e.parentNode.children].indexOf(e);
+  if(low!==page.low||c!==page.c){page.low=low;page.c=c;sheet()}
+  return;
+ }
+ const c=t&&t.closest('.card');if(c===over)return;
+ clearTimeout(edge);if(over)over.classList.remove('over');over=c;$('home').classList.add('aims');
+ if(!c)return;
+ const [w,i]=c.place;c.classList.add('over');large(w,w.all[i]);
+ // Resting on a card that is partly cut off brings it in.
+ const to=i<w.x?-1:i>=w.x+LINE?1:0;
+ if(to)edge=setTimeout(()=>{w.x+=to;slide(w);again()},450);
+}
+/* What was under the pointer has moved. */
+function again(){clearTimeout(edge);edge=setTimeout(()=>{if(over)over.classList.remove('over');over=null;if(spot)hover(document.elementFromPoint(spot[0],spot[1]))},260)}
+addEventListener('mousemove',e=>{
+ const was=spot;spot=[e.clientX,e.clientY,e.screenX,e.screenY];
+ if(!was||busy||was[2]===e.screenX&&was[3]===e.screenY)return; // the page moved, not the pointer
+ const c=document.documentElement.classList;clearTimeout(rests);
+ if(performance.now()-aimed>4500){c.add('mouse');rests=setTimeout(()=>c.remove('mouse'),4000)}
+ hover(e.target);
+});
+let rolled=0,sum=0;
+addEventListener('wheel',e=>{
+ if(busy||page||!e.deltaY||!rows.length)return;
+ if(e.timeStamp-rolled>400||sum*e.deltaY<0)sum=0;
+ rolled=e.timeStamp;sum+=e.deltaY;if(Math.abs(sum)<90)return;
+ const to=Math.max(0,Math.min(rows.length-1,r+Math.sign(sum)));sum=0;if(to===r)return;
+ moved=true;r=to;show();if($('home').classList.contains('aims'))again();
+},{passive:true});
 /* ---- the page of a film ---- */
 const doing=f=>f.at>0?[[PLAY,'Resume','from '+clock(f.at),f.at],[ANEW,'Start over','',0]]:[[PLAY,'Play','',0]];
 const others=f=>(sets.find(s=>s.films.some(o=>o.id===f.id))||{films:[]}).films.filter(o=>o.id!==f.id).slice(0,5);
@@ -261,7 +312,7 @@ function go(){
 function press(k){
  if(busy){if(k==='back')ready();return}
  document.documentElement.classList.remove('mouse');
- const w=rows[r];if(!w)return;
+ adopt();const w=rows[r];if(!w)return;
  moved=true;
  if(k==='top'){page=null;shownPage='';last='';if(inside)out();r=0;rows[0].c=0;return show()}
  if(k==='play'){const o=w.all[w.c],f=page?page.film:o.film||(o.set?o.films.find(f=>f.at>0)||o.films[0]:rows[0].all[0].film);return f&&play(f)}
@@ -277,7 +328,7 @@ function press(k){
 }
 /* The phone opened a service by itself; its tile is chosen so that one comes back to it. */
 function straight(n){
- page=null;shownPage='';if(inside)out();
+ page=null;shownPage='';leave();if(inside)out();
  const i=rows.findIndex(w=>w.all[0].app);if(i<0||!services[n])return;
  ready();r=i;rows[i].c=n;moved=true;show();wait(services[n].name,services[n].color);
 }
@@ -286,6 +337,7 @@ pc.addEventListener('message',e=>{const m=e.data;
  if(m.t==='key')press(m.k);
  else if(m.t==='site')straight(m.n);
  else if(m.t==='home')ready();
+ else if(m.t==='aim'){aimed=m.on?performance.now():-1e9;if(m.on)document.documentElement.classList.remove('mouse')}
  // The disk with the films may be asleep; then the services come first.
  else if(m.t==='services'){services=m.list;slow=setTimeout(build,films?0:500)}
  else if(m.t==='films'){const l=m.list||[];if(films&&JSON.stringify(l)===JSON.stringify(films))return;films=l;clearTimeout(slow);build()}
@@ -296,8 +348,6 @@ pc.addEventListener('message',e=>{const m=e.data;
  }
 });
 addEventListener('keydown',e=>{const k={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Enter:'ok',' ':'play',Backspace:'back'}[e.key];if(k){e.preventDefault();press(k)}else if(e.key==='Escape')tell({t:'close'})});
-addEventListener('mousemove',e=>{if(e.movementX||e.movementY)document.documentElement.classList.add('mouse')});
-let rolled=0;addEventListener('wheel',e=>{if(e.timeStamp-rolled<140||!e.deltaY)return;rolled=e.timeStamp;press(e.deltaY>0?'down':'up')},{passive:true});
 const now=()=>{const s=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});if($('clock').textContent!==s)$('clock').textContent=s};now();setInterval(now,5000);
 tell({t:'ready'});
 }

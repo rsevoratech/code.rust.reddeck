@@ -3,7 +3,9 @@
 //! lives on one thread and is gone when TV mode is closed.
 use crate::films::{self, Who};
 use crate::hub::{Act, Ev, What};
+use crate::hand;
 use crate::net::App;
+use crate::pointer::Pointer;
 use crate::util::wide;
 use crate::vlc;
 use serde_json::{Value, json};
@@ -52,12 +54,14 @@ const ACROSS: f64 = 1536.0;
 const CLASS: PCWSTR = w!("RedDeckTv");
 const WAKE: u32 = WM_APP + 1;
 /// Timers: how the service's page is doing, the film list after VLC wrote down where it was, a picture for a test,
-/// whether the service that was left may still wait, and how loud the PC is.
+/// whether the service that was left may still wait, how loud the PC is, and the large pointer.
 const LOOK: usize = 1;
 const AGAIN: usize = 2;
 const SHOT: usize = 3;
 const KEEP: usize = 4;
 const LOUD: usize = 5;
+const AIM: usize = 6;
+const PRESS: usize = 7;
 /// A service is covered until its page has something to show, but no longer than this.
 const COVERED: Duration = Duration::from_secs(12);
 
@@ -206,6 +210,7 @@ pub fn key(app: &Arc<App>, k: Key) {
 }
 
 fn off(app: &App) {
+    app.hand.tv.store(0, SeqCst);
     app.tv.wnd.store(0, SeqCst);
     app.tv.on.store(false, SeqCst);
     say(app, json!({"t": "tv", "on": false}));
@@ -322,6 +327,9 @@ struct Screen {
     browser: Option<HANDLE>,
     /// A film that was left before VLC had it open; it must not come up later.
     dropped: Option<(String, Instant)>,
+    /// The pointer a phone moves, made when it is used first, and when the page heard of it last.
+    pointer: Option<Pointer>,
+    aimed: Option<Instant>,
 }
 
 thread_local! {
@@ -355,10 +363,12 @@ fn run(app: &Arc<App>) -> windows::core::Result<()> {
         RegisterClassExW(&class); // the second time it is there already
         let r = monitor();
         let h = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, w!("Red Deck TV"), WS_POPUP | WS_CLIPCHILDREN, r.left, r.top, r.right - r.left, r.bottom - r.top, None, None, Some(inst), None)?;
-        S.set(Some(Screen { app: app.clone(), wnd: h, env: None, home: None, site: None, shown: false, asked: Instant::now(), kept: None, on: On::Nothing, at: At::Home, plays: false, filled: String::new(), field: None, loud: loud(), browser: None, dropped: None }));
+        S.set(Some(Screen { app: app.clone(), wnd: h, env: None, home: None, site: None, shown: false, asked: Instant::now(), kept: None, on: On::Nothing, at: At::Home, plays: false, filled: String::new(), field: None, loud: loud(), browser: None, dropped: None, pointer: None, aimed: None }));
         let _ = ShowWindow(h, SW_SHOW);
         crate::desk::front(h);
         app.tv.wnd.store(h.0 as isize, SeqCst);
+        app.hand.told.store(false, SeqCst);
+        app.hand.tv.store(h.0 as isize, SeqCst);
         if crate::test_arg("--tv-shot").is_some() {
             SetTimer(Some(h), SHOT, 700, None);
         }
@@ -890,7 +900,52 @@ fn tell_phones() {
     say(&app, v);
 }
 
+/// Tells the page that the large pointer is there, so that it hides the small one, or that a mouse is used again.
+fn aim(on: bool) {
+    let Some((home, site)) = with(|s| (s.at == At::Home, s.site.clone().filter(|_| s.shown))) else { return };
+    match site {
+        Some(v) => script(&v, "aim", &format!("window.__redDeck?window.__redDeck('aim',{on}):{{}}")),
+        None if home => post(&json!({"t": "aim", "on": on}).to_string()),
+        None => {}
+    }
+}
+
+/// A phone moved the pointer.
+fn moved(h: HWND) {
+    let new = with(|s| {
+        s.app.hand.told.store(false, SeqCst);
+        if s.pointer.is_none() {
+            let mut r = RECT::default();
+            let _ = unsafe { GetClientRect(h, &mut r) };
+            s.pointer = Pointer::new(h, r.bottom, AIM).ok();
+        }
+        s.pointer.as_ref().inspect(|p| p.follow())?;
+        let new = s.aimed.is_none_or(|t| t.elapsed() > Duration::from_secs(2));
+        if new {
+            s.aimed = Some(Instant::now());
+        }
+        Some(new)
+    });
+    if new.flatten() == Some(true) {
+        aim(true);
+    }
+}
+
+/// The pointer is not used any more.
+fn still() {
+    let was = with(|s| {
+        s.pointer.as_ref().filter(|p| p.there()).inspect(|p| p.hide());
+        s.aimed.take()
+    });
+    if was.flatten().is_some() {
+        aim(false);
+    }
+}
+
 fn act(m: Msg) {
+    if matches!(m, Msg::Key(k) if !matches!(k, Key::Loud(_) | Key::Louder | Key::Quieter)) {
+        still(); // the arrows are used instead
+    }
     let Some((app, h, at, site, shown)) = with(|s| (s.app.clone(), s.wnd, s.at.clone(), s.site.clone(), s.shown)) else { return };
     match m {
         Msg::Line(s) => {
@@ -1096,7 +1151,7 @@ fn answered(v: &View, k: &str, a: &Value) {
     if let Some(e) = a["error"].as_str() {
         log(&format!("script {e}"));
     }
-    if matches!(k, "ok" | "type" | "enter") {
+    if matches!(k, "ok" | "press" | "type" | "enter") {
         // A box may be chosen now, or another one.
         if let Some(h) = with(|s| s.wnd) {
             unsafe { SetTimer(Some(h), LOOK, 200, None) };
@@ -1112,6 +1167,10 @@ fn answered(v: &View, k: &str, a: &Value) {
         }
     } else if let Some((x, y)) = place("hover") {
         tool(v, "Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": x, "y": y}));
+        // Whether it opens by that alone is seen a moment later; only then it is clicked.
+        if let Some(h) = with(|s| s.wnd).filter(|_| k == "ok" && a["then"] == "press") {
+            unsafe { SetTimer(Some(h), PRESS, 220, None) };
+        }
     } else if let Some(key) = a["key"].as_str() {
         press(v, key);
     } else if k == "back" && a["done"] != true {
@@ -1127,7 +1186,7 @@ fn answered(v: &View, k: &str, a: &Value) {
 /// What the page says of its text box. Only known kinds count, and nothing in it is longer than it has to be.
 fn read(a: &Value, old: Option<&Field>) -> Option<Field> {
     let n = a["n"].as_u64()?;
-    let kind = ["search", "text", "email", "password", "number"].into_iter().find(|k| a["kind"] == *k)?;
+    let kind = ["search", "text", "email", "password", "number", "pin"].into_iter().find(|k| a["kind"] == *k)?;
     // It is told once; what the phone types it knows by itself.
     if let Some(f) = old.filter(|f| f.n == n && f.kind == kind) {
         return Some(f.clone());
@@ -1201,7 +1260,19 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     ask(&v, "state");
                 }
             }
+            WM_TIMER if wp.0 == PRESS => {
+                let _ = KillTimer(Some(h), PRESS);
+                if let Some(Some(v)) = with(|s| s.site.clone().filter(|_| s.shown)) {
+                    ask(&v, "press");
+                }
+            }
             WM_TIMER if wp.0 == LOUD => hear(),
+            hand::MOVED => moved(h),
+            WM_TIMER if wp.0 == AIM => {
+                if with(|s| s.pointer.as_ref().is_none_or(|p| p.look())) == Some(true) {
+                    still();
+                }
+            }
             WM_TIMER if wp.0 == KEEP => {
                 let room = free();
                 match with(|s| (s.kept.take_if(|k| !stays(room, k.since.elapsed())), s.kept.is_some())) {
@@ -1243,10 +1314,12 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
             }
             WM_DISPLAYCHANGE => {
+                drop(with(|s| s.pointer.take())); // made anew, as large as that screen needs
                 let r = monitor();
                 let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
             }
             WM_CLOSE => {
+                drop(with(|s| s.pointer.take()));
                 let gone = with(|s| (s.app.clone(), matches!(s.at, At::Film(..)), s.site.take(), s.kept.take().map(|k| k.view), s.home.take(), s.env.take()));
                 if let Some((app, film, site, kept, home, _env)) = gone {
                     for v in [site, kept, home].into_iter().flatten() {

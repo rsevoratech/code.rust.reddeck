@@ -23,6 +23,8 @@ import android.view.ViewOutlineProvider;
 /**
  * The pad of the magic remote. While a thumb rests on it the PC's pointer follows where the phone points; a thumb that
  * slides moves it like a touchpad. A tap clicks, a tap followed at once by a hold drags, two fingers zoom.
+ * On the TV's remote the pointer follows the phone by itself: a tap clicks, a thumb that rests holds it still, and one
+ * that slides scrolls.
  */
 final class PointPad {
     final View view;
@@ -33,6 +35,9 @@ final class PointPad {
     /** Words on the pad, which go while it is used. */
     private View hint;
     private boolean shown;
+    /** On the TV, with a phone that can tell where it points. */
+    private final boolean free;
+    private final Free own = new Free();
 
     /** How long a still thumb rests before the phone's own movement counts, so that a tap clicks where one aimed. */
     private static final int REST = 140;
@@ -48,7 +53,9 @@ final class PointPad {
         motion = new Motion();
         view = pad = new Glow(small);
         pad.setContentDescription("Pointer pad");
-        pad.setOnTouchListener(new Pad());
+        free = small && motion.works();
+        pad.setOnTouchListener(free ? own : new Pad());
+        pad.setTag(this);
     }
 
     void hint(View words) {
@@ -64,11 +71,25 @@ final class PointPad {
     void shown(boolean on) {
         if (on == shown) return;
         shown = on;
-        if (on) motion.start();
-        else {
+        if (on) {
+            motion.start();
+            if (free) own.start();
+        } else {
             motion.stop();
             pad.rest();
         }
+    }
+
+    /** The pointer goes to the middle of the TV, where one finds it. */
+    void middle() {
+        if (!free || !shown) return;
+        motion.take();
+        app.hand("middle");
+    }
+
+    /** The phone turned like this, in radians a second; also for a test, which cannot take it in its hand. */
+    void turned(float[] how, long at) {
+        motion.turned(how, at);
     }
 
     private void light(boolean on) {
@@ -76,8 +97,13 @@ final class PointPad {
         if (hint != null) hint.animate().alpha(on ? 0 : 1).setDuration(150);
     }
 
+    /** The same light for the touchpad of the TV's remote. */
+    Glow glow() {
+        return new Glow(true);
+    }
+
     /** The pad: dark, with a red light where the finger is. Drawn only when something moves. */
-    private final class Glow extends View {
+    final class Glow extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), wash = new Paint(), near = new Paint();
         private final Matrix m = new Matrix();
         private final RadialGradient far, close;
@@ -153,6 +179,117 @@ final class PointPad {
             p.setStyle(Paint.Style.FILL);
             p.setColor(Ui.RED);
             c.drawCircle(x, y, ui.dp(26) * k * (1 + big * .25f), p);
+        }
+    }
+
+    /** The TV's way: the phone points without being touched. */
+    private final class Free implements View.OnTouchListener, Choreographer.FrameCallback {
+        /** What was moved in the last pictures before a touch: pressing a thumb down shakes the phone. */
+        private static final int BACK = 5, SHAKEN = 220;
+        private final int[] lastX = new int[BACK], lastY = new int[BACK];
+        private int now;
+        private float y, fromX, fromY, sumX, sumY, wheel, felt;
+        private long downAt;
+        private boolean down, slides;
+
+        void start() {
+            down = false;
+            sumX = sumY = 0;
+            java.util.Arrays.fill(lastX, 0);
+            java.util.Arrays.fill(lastY, 0);
+            middle();
+            Choreographer.getInstance().removeFrameCallback(this);
+            Choreographer.getInstance().postFrameCallback(this);
+        }
+
+        @Override
+        public void doFrame(long t) {
+            if (!shown) return;
+            Choreographer.getInstance().postFrameCallback(this);
+            float[] m = motion.take();
+            if (down) return;
+            sumX += m[0] * TURN;
+            sumY += m[1] * TURN;
+            int dx = (int) sumX, dy = (int) sumY;
+            sumX -= dx;
+            sumY -= dy;
+            now = (now + 1) % BACK;
+            lastX[now] = dx;
+            lastY[now] = dy;
+            if (dx == 0 && dy == 0) return;
+            app.move(dx, dy);
+            app.pointed();
+        }
+
+        @Override
+        public boolean onTouch(View v, MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    down = true;
+                    slides = false;
+                    fromX = e.getX();
+                    fromY = y = e.getY();
+                    wheel = felt = 0;
+                    downAt = SystemClock.uptimeMillis();
+                    steady();
+                    pad.at(fromX, fromY);
+                    light(true);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    pad.at(e.getX(), e.getY());
+                    if (!slides && Math.hypot(e.getX() - fromX, e.getY() - fromY) > ui.dp(10)) {
+                        slides = true;
+                        y = e.getY();
+                    }
+                    if (slides) scroll(e.getY() - y);
+                    y = e.getY();
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    slides = true; // two fingers do not click
+                    break;
+                case MotionEvent.ACTION_POINTER_UP:
+                    y = e.getY(e.getActionIndex() == 0 ? 1 : 0);
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (e.getActionMasked() == MotionEvent.ACTION_UP && !slides && SystemClock.uptimeMillis() - downAt < 350) {
+                        app.hand("click");
+                        pad.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    }
+                    if (slides) ui.draggedAt = SystemClock.elapsedRealtime();
+                    motion.take(); // how it was moved while it was held still
+                    down = false;
+                    light(false);
+                    break;
+                default:
+                    break;
+            }
+            return true;
+        }
+
+        /** Back to where one aimed; a phone that was on its way is left alone. */
+        private void steady() {
+            int x = 0, y = 0;
+            for (int i = 0; i < BACK; i++) {
+                x += lastX[i];
+                y += lastY[i];
+                lastX[i] = lastY[i] = 0;
+            }
+            if ((x != 0 || y != 0) && Math.hypot(x, y) < SHAKEN) app.move(-x, -y);
+        }
+
+        /** As on the phone itself: the page goes with the finger. */
+        private void scroll(float dy) {
+            wheel += dy / ui.dp(100) * 100 * 4.5f;
+            felt += Math.abs(dy);
+            if (Math.abs(wheel) >= 12) {
+                app.wheel((int) wheel);
+                wheel -= (int) wheel;
+            }
+            if (felt > ui.dp(28)) {
+                felt = 0;
+                pad.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            }
         }
     }
 
@@ -324,6 +461,7 @@ final class PointPad {
         void start() {
             if (!works()) return;
             at = 0;
+            x = y = 0;
             calmX = calmY = 0;
             side = app.getWindowManager().getDefaultDisplay().getRotation();
             all.registerListener(this, turn, 8000);
@@ -349,8 +487,12 @@ final class PointPad {
                 if (n > 1) for (int i = 0; i < 3; i++) up[i] = v[i] / n;
                 return;
             }
-            float s = at == 0 ? 0 : Math.min(.05f, (e.timestamp - at) * 1e-9f);
-            at = e.timestamp;
+            turned(v, e.timestamp);
+        }
+
+        void turned(float[] v, long now) {
+            float s = at == 0 ? 0 : Math.max(0, Math.min(.05f, (now - at) * 1e-9f));
+            at = now;
             float[] r = Aim.turn(v, up, side == Surface.ROTATION_90 ? 1 : side == Surface.ROTATION_180 ? 2 : side == Surface.ROTATION_270 ? 3 : 0);
             calmX += (r[0] - calmX) * .3f;
             calmY += (r[1] - calmY) * .3f;

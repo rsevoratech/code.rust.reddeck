@@ -71,6 +71,10 @@ public final class Probe extends ContentProvider {
             app.startService(new android.content.Intent(app, OnAir.class).setAction(a[1]));
             return;
         }
+        if (a[0].equals("turn")) { // what the sensor would say while a hand turns the phone: to the right, up, for how long
+            turn(Float.parseFloat(a[1]), Float.parseFloat(a[2]), Integer.parseInt(a[3]));
+            return;
+        }
         float x = Float.parseFloat(a[0]), y = Float.parseFloat(a[1]), from = Float.parseFloat(a[2]), to = Float.parseFloat(a[3]);
         long start = SystemClock.uptimeMillis();
         touch(start, MotionEvent.ACTION_DOWN, x, y, from, 1);
@@ -83,6 +87,29 @@ public final class Probe extends ContentProvider {
         // The finger that is left slides on a little, as it would.
         touch(start, MotionEvent.ACTION_MOVE, x + 90, y, to, 1);
         touch(start, MotionEvent.ACTION_UP, x + 90, y, to, 1);
+    }
+
+    private static void turn(float right, float up, int ms) {
+        for (int t = 0; t < ms; t += 8) {
+            long at = SystemClock.elapsedRealtimeNanos();
+            // The phone lies on its back in this test.
+            new Handler(Looper.getMainLooper()).post(() -> {
+                for (View v : WindowInspector.getGlobalWindowViews()) {
+                    View pad = find(v);
+                    if (pad != null) ((PointPad) pad.getTag()).turned(new float[] {up, 0, -right}, at);
+                }
+            });
+            SystemClock.sleep(8);
+        }
+    }
+
+    private static View find(View v) {
+        if (v.isShown() && v.getTag() instanceof PointPad) return v;
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) {
+            View f = find(((ViewGroup) v).getChildAt(i));
+            if (f != null) return f;
+        }
+        return null;
     }
 
     private static void touch(long start, int action, float x, float y, float apart, int fingers) {

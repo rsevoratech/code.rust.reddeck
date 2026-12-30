@@ -2,14 +2,18 @@
 body{margin:0;background:#101624;color:#fff;font:16px sans-serif}nav{position:sticky;top:0;display:flex;gap:24px;padding:20px 40px;background:#101624;z-index:2}
 a,button{color:#fff}.line{display:flex;gap:16px;padding:16px 40px;overflow:hidden}.line.far{overflow-x:auto}.line a{flex:none;width:260px;height:150px;border-radius:10px;overflow:hidden}
 .line img{width:260px;height:150px;display:block}.high{height:700px}dialog{padding:40px}
-#film{position:fixed;inset:0;background:#000}#film video{width:100%;height:100%;object-fit:cover}#bar{position:absolute;left:0;right:0;bottom:0;padding:30px;display:flex;gap:20px;justify-content:center;opacity:0}#bar.on{opacity:1}
+#film{position:fixed;inset:0;background:#000}#film video{width:100%;height:100%;object-fit:cover}#bar{position:absolute;left:0;right:0;bottom:0;padding:30px;display:flex;gap:20px}#menus{position:absolute;right:40px;top:0;padding:20px}#menus button{color:#000}#s{position:relative;width:160px;height:40px}#list{position:absolute;right:0;top:40px;width:200px;background:#fff}#list button{width:160px;height:36px;margin:4px}#time{position:absolute;left:40px;right:40px;bottom:90px;height:24px;background:#fff4}#knob{width:16px;height:16px;background:#f43}#bar,#menus,#time{opacity:0}.on>#bar,.on>#menus,.on>#time{opacity:1}
 </style></head><body><script>
 const film=location.search==='?film',say=s=>document.title=s;
 if(film){
- document.body.innerHTML='<div id="film"><video muted autoplay></video><div id="bar"><button id="s">Subtitles</button><button id="n">Next</button></div></div>';
+ document.body.innerHTML='<div id="film"><video muted autoplay></video><div id="menus"><button id="s"><div>Subtitles</div></button></div><div id="time" role="button"><div id="knob" role="button"></div></div><div id="bar"><button id="p" aria-label="Play">Play</button><button id="n">Next</button></div></div>';
+ // As Hotstar has it: the list lies inside its button, opens when a mouse comes, and closes with a click.
+ const show=on=>{if(on===!!s.children[1])return;if(on){s.insertAdjacentHTML('beforeend','<div id="list">'+['Off','English','Hindi'].map(l=>`<div><button aria-checked="${l==='Off'}" data-l="${l}">${l}</button></div>`).join('')+'</div>');say('menu open')}else{s.children[1].remove();say('menu closed')}};
+ s.onmouseenter=()=>setTimeout(show,40,true);s.onmouseleave=()=>show(false);s.onclick=e=>{const l=e.target.dataset.l;if(l){s.children[1].remove();say('chose '+l)}else show(!s.children[1])};
+ n.onclick=()=>say('next');time.onclick=()=>say('jumped');
  const c=document.createElement('canvas');c.width=320;c.height=180;const g=c.getContext('2d');setInterval(()=>{g.fillStyle='hsl('+Date.now()/20%360+' 60% 40%)';g.fillRect(0,0,320,180)},100);
  document.querySelector('video').srcObject=c.captureStream(10);
- let t;addEventListener('mousemove',()=>{bar.classList.add('on');clearTimeout(t);t=setTimeout(()=>bar.classList.remove('on'),4000)});
+ let t;const f=document.getElementById('film');addEventListener('mousemove',()=>{f.classList.add('on');clearTimeout(t);t=setTimeout(()=>f.classList.remove('on'),8000)});
  addEventListener('keydown',e=>{if(e.isTrusted)say('got '+e.code)});say('A film');
 }else if(location.search==='?cards'){
  // As the services make them: cards that only a mouse turns into something to click, menus nobody sees, a row that moves by
@@ -25,10 +29,10 @@ if(film){
   document.body.append(w);w.querySelector('.close').onclick=e=>{e.stopPropagation();w.remove();say('window closed')}}};
  say('Cards');
 }else if(location.search==='?boxes'){
- // A search, a sign-in form, and a code with a box for every figure, which goes on to the next one by itself.
+ // A search, a sign-in form, a PIN that does not say that a box takes one figure, and a code with a box for every figure, which goes on to the next one by itself.
  const line='style="margin:0 0 40px;display:block"',one='style="width:300px;height:44px;font-size:22px"';
- document.body.innerHTML=`<div style="padding:140px 200px"><div ${line}><input type="search" id="q" placeholder="Search films" ${one}></div><form ${line}><input id="mail" placeholder="Email or number" ${one}> <input type="password" id="pass" ${one}></form><form id="code" ${line}>${'<input maxlength="1" inputmode="numeric" class="one" style="width:44px;height:44px;font-size:22px"> '.repeat(4)}</form></div>`;
- const ones=[...document.querySelectorAll('.one')],name=e=>e.id||'code',whole=e=>e.id?e.value:ones.map(o=>o.value).join('');
+ document.body.innerHTML=`<div style="padding:140px 200px"><div ${line}><input type="search" id="q" placeholder="Search films" ${one}></div><form ${line}><input id="mail" placeholder="Email or number" ${one}> <input type="password" id="pass" ${one}></form><form id="code" ${line}>${'<input maxlength="1" inputmode="numeric" class="one" style="width:44px;height:44px;font-size:22px"> '.repeat(4)}</form><form id="pin">${'<input type="password" class="four" style="width:44px;height:44px"> '.repeat(4)}</form></div>`;
+ const ones=[...document.querySelectorAll('.one')],fours=[...document.querySelectorAll('.four')],name=e=>e.id||e.form.id,whole=e=>e.id?e.value:(e.form.id==='pin'?fours:ones).map(o=>o.value).join('');
  addEventListener('input',e=>{const t=e.target;if(!t.id&&t.value&&t.nextElementSibling)t.nextElementSibling.focus();say('box '+name(t)+' '+(whole(t)||'empty')+(e.isTrusted?'':' false'))});
  addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();say('enter '+name(e.target)+(e.isTrusted?' real':' false'))}});
  say('Boxes');

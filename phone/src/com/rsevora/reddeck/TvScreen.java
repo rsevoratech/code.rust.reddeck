@@ -215,27 +215,20 @@ final class TvScreen {
     @SuppressLint("ClickableViewAccessibility")
     private View slide() {
         FrameLayout p = new FrameLayout(app);
-        GradientDrawable g = ui.round(0xff251b1d, 40);
-        g.setStroke(ui.dp(1), 0xff3d3032);
-        View ground = new View(app);
-        ground.setBackground(g);
+        PointPad.Glow ground = pad.glow();
         ground.setContentDescription("Slide to move the pointer");
-        ground.setOnTouchListener(new Finger());
-        p.addView(ground, Ui.fill());
         LinearLayout l = hint("Slide to move", "Tap to click, two fingers scroll");
-        ImageView i = new ImageView(app);
-        i.setImageResource(R.drawable.ic_pointer);
-        i.setImageTintList(ColorStateList.valueOf(Ui.INK));
-        l.addView(i, 0, ui.margins(ui.box(38, 38), 0, 0, 0, 14));
-        p.addView(l, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        ground.setOnTouchListener(new Finger(ground, l));
+        p.addView(ground, Ui.fill());
+        p.addView(l, ui.margins(new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL), 0, 0, 0, 22));
         return p;
     }
 
-    /** The phone itself points, as the magic remote does. */
+    /** The phone itself points, as the remote of a TV does. */
     private View point() {
         FrameLayout p = new FrameLayout(app);
         p.addView(pad.view, Ui.fill());
-        LinearLayout l = pad.points() ? hint("Hold and point the phone", "Tap to click, pinch to zoom") : hint("Slide to move", "Tap to click, pinch to zoom");
+        LinearLayout l = pad.points() ? hint("Point the phone at the TV", "Tap to click, slide to scroll, hold to stop") : hint("Slide to move", "Tap to click");
         pad.hint(l);
         p.addView(l, ui.margins(new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL), 0, 0, 0, 22));
         return p;
@@ -252,6 +245,7 @@ final class TvScreen {
     /** Arrows, touchpad or pointing. The last two only where the PC allows its pointer to be moved. */
     void way(int to) {
         if (to != ARROWS && !app.mayPoint()) return;
+        if (to == POINT && way == POINT) pad.middle(); // chosen once more, as one lost it
         way = to;
         for (int i = 0; i < 3; i++) {
             Ui.show(ways[i], i == to);
@@ -276,6 +270,19 @@ final class TvScreen {
         private float x, y, fromX, fromY, sumX, sumY, wheel;
         private long at;
         private boolean moves, two;
+        private final PointPad.Glow glow;
+        private final View words;
+
+        Finger(PointPad.Glow glow, View words) {
+            this.glow = glow;
+            this.words = words;
+        }
+
+        private void light(int what, float x, float y) {
+            boolean ends = what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL;
+            if (ends) glow.rest(); else glow.at(x, y);
+            if (ends || what == MotionEvent.ACTION_DOWN) words.animate().alpha(ends ? 1 : 0).setDuration(150);
+        }
 
         @Override
         public boolean onTouch(View v, MotionEvent e) {
@@ -285,6 +292,7 @@ final class TvScreen {
                 nx += e.getX(i) / n;
                 ny += e.getY(i) / n;
             }
+            light(e.getActionMasked(), nx, ny);
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     fromX = nx;

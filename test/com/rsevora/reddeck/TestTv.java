@@ -135,6 +135,11 @@ public final class TestTv {
         keep("code");
         keys("ok");
         TestPhone.check("OK on a box asks for the text once more", tv(3000, m -> !m.isNull("box") && m.getJSONObject("box").getLong("n") != 0) != null);
+        keys("down", "ok");
+        b = box("pin");
+        p.link.type(b.getLong("n"), "4321");
+        TestPhone.check("a PIN goes into its boxes too", says("page box pin 4321", 3000) >= 0);
+        TestPhone.check("and is not told", b.optString("text").isEmpty() && !p.tv.contains("4321"));
     }
 
     static String last() throws Exception {
@@ -250,10 +255,25 @@ public final class TestTv {
         keys("up");
         Thread.sleep(600);
         keep("film");
-        long taps = Files.readAllLines(log).stream().filter(s -> s.startsWith("tap")).count();
         keys("right", "ok");
-        Thread.sleep(500);
-        TestPhone.check("up brings the film's buttons, which can be chosen", Files.readAllLines(log).stream().filter(s -> s.startsWith("tap")).count() == taps + 1);
+        TestPhone.check("up brings the film's buttons, which can be chosen", says("page next", 4000) >= 0);
+        keys("up", "left");
+        TestPhone.check("on the time bar left goes back in the film", says("page got ArrowLeft", 4000) >= 0);
+        keys("ok");
+        TestPhone.check("and OK pauses instead of jumping", says("page got Space", 4000) >= 0);
+        keys("up", "ok");
+        TestPhone.check("a menu that opens by itself opens", says("page menu open", 4000) >= 0);
+        Thread.sleep(1400);
+        TestPhone.check("and stays open", Files.readAllLines(log).stream().noneMatch(s -> s.contains("menu closed")));
+        keep("menu");
+        keys("down", "ok");
+        TestPhone.check("the second of its list is chosen", says("page chose English", 4000) >= 0);
+        Thread.sleep(1300);
+        keys("ok");
+        TestPhone.check("it opens again", says("page menu open", 4000) >= 0);
+        Thread.sleep(400);
+        keys("back");
+        TestPhone.check("Back closes it, not the film", says("page menu closed", 4000) >= 0);
         keys("back", "back");
         TestPhone.check("Back leaves the film", says("page Test service", 6000) >= 0 || says("page ", 100) >= 0);
         Thread.sleep(800);

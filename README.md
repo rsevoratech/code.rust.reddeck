@@ -17,8 +17,10 @@ An old Android phone as a control deck for a Windows PC. Four screens, and a TV 
   film sets and all films. OK opens a film's page or a set, Play starts a film at once. Films play in VLC, and the phone
   then has a time line, volume, subtitles with their timing, and audio. Services are their websites in a full-screen
   window of their own, larger than on a desk; the arrows move a white frame through them. The remote has three ways:
-  arrows, a touchpad, and pointing with the phone. OK on a text box brings the phone's keyboard, for searches and the
-  first sign-in.
+  arrows, a touchpad, and pointing with the phone, which moves a large pointer: a tap clicks, a slide scrolls, a
+  resting thumb holds it still. While a film of a service runs the arrows are the film's: left and right go back and
+  on, OK pauses, up and down bring its buttons, and a list such as the subtitles opens with OK and closes with Back.
+  OK on a text box brings the phone's keyboard, with a row of figures, for searches and the first sign-in.
 
 While something plays it is on the phone's **lock screen** too, with pause, ten seconds back or on, and the phone's volume
 keys. It goes ten minutes after a pause, or when the app is closed. On a charger the phone goes **dark** after a minute
@@ -66,7 +68,7 @@ from the browser's address bar, kept only in memory, and never leaves the PC.
   mode, never to Windows or another program. The PC gives each box a number, and text for another number is dropped, as
   is text longer than 200 letters or with control characters. It is not kept, logged or sent on; the PC tells the phone
   what stands in a search box, never what stands in any other. The phone's keyboard is asked not to learn from it, and
-  the screen cannot be recorded while a password is typed.
+  the screen cannot be recorded while a password or a PIN is typed.
 - The magic remote (`hand.rs`) can click anything, so it is off until it is switched on in the PC program's window, and
   off again after "Forget phones". It has no key but Ctrl while it zooms, and Windows keeps it out of its administrator questions.
 - The phone can lock the PC but not unlock it. That would need the Windows password kept here, and the phone would be

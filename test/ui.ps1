@@ -303,7 +303,7 @@ try {
     Start-Sleep 1; foreach ($k in @('Right', 'Up') + @('Left') * 5 + @('Right') * 5) { [void](Tap $k); Start-Sleep -Milliseconds 250 }; [void](Tap 'OK'); [void](Says 'page Boxes'); Start-Sleep -Milliseconds 600; [void](Tap 'Right'); Start-Sleep -Milliseconds 600; [void](Tap 'OK')
     Check 'OK on a text box brings the keyboard' ((See 'Text for the TV' 6000) -ne $null -and (See 'YouTube on the TV') -ne $null); Start-Sleep 1; Shell input text night
     Check 'what is typed shows on the TV' (Says 'page box q night'); Shot 'tv-typing'
-    [void](Tap 'Clear'); Check 'it can be cleared' (Says 'page box q empty'); Shell input text moon; [void](Says 'page box q moon')
+    [void](Tap 'Clear'); Check 'it can be cleared' (Says 'page box q empty'); [void](Tap '2'); [void](Tap '4'); Check 'figures have keys of their own' (Says 'page box q 24'); [void](Tap 'Clear'); [void](Says 'page box q empty'); Shell input text moon; [void](Says 'page box q moon')
     Turn 1; Check 'turning the phone keeps it' ((See 'Text for the TV' 6000) -ne $null -and (See 'moon') -ne $null); Shot 'wide-tv-typing'; Turn 0; [void](See 'moon')
     Shell input keyevent KEYCODE_ENTER; Check 'Enter ends the search and brings the arrows back' ((Says 'page enter q real') -and (See 'OK') -ne $null -and (Gone 'Text for the TV' 3000))
     Check 'the keyboard is one tap away' ((Tap 'Type on the TV') -and (See 'moon') -ne $null); [void](Tap 'Back to the arrows'); [void](See 'OK')
@@ -315,6 +315,13 @@ try {
     $s = See 'Slide to move the pointer'; Remove-Item "$tmp\hand.txt" -ErrorAction SilentlyContinue; Drag ($s.X - 200) ($s.Y - 200) ($s.X + 100) ($s.Y - 200) 300; Shell input tap $s.X ($s.Y - 200)
     Check 'a finger that slides moves it, a tap clicks' (Until 3000 { $h = @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue); ($h -like 'by *' -or $h -like 'By*') -and ($h -like '*click*') })
     [void](Tap 'Point'); Check 'pointing with the phone is the third way' ((See 'Pointer pad') -ne $null -and -not (Find 'Slide to move the pointer')); Shot 'tv-point'
+    function Hand { @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue) }; function Sum { $x = 0; $y = 0; foreach ($l in Hand) { if ($l -match 'By\((-?\d+), (-?\d+)\)') { $x += [int]$Matches[1]; $y += [int]$Matches[2] } }; $x, $y }; function Fresh { Start-Sleep -Milliseconds 300; Remove-Item "$tmp\hand.txt" -ErrorAction SilentlyContinue }
+    Check 'the pointer comes to the middle of the TV' (Until 3000 { (Hand) -contains 'Middle' }); Fresh
+    Ask 'turn 0.6 0 700'; Start-Sleep -Milliseconds 300; $r = Sum; Check "turning the phone moves it, without a finger ($($r -join ', '))" ($r[0] -gt 1500 -and [math]::Abs($r[1]) -lt 200 -and (Hand) -notcontains 'Click'); Fresh
+    Ask 'turn 0 0.6 700'; Start-Sleep -Milliseconds 300; $r = Sum; Check "and its tip raised moves it up ($($r -join ', '))" ($r[1] -lt -1500 -and [math]::Abs($r[0]) -lt 200)
+    Rests 2500; $q = [Diagnostics.Stopwatch]::StartNew(); while ($q.ElapsedMilliseconds -lt 4000) { Ask 'turn 0.3 0 400' }; Check 'pointing keeps the phone awake' (-not (Find 'Touch to use')); Rests 90000; [void](Tap 'Point'); Fresh; [void](Tap 'Point'); Check 'chosen again it comes back to the middle' (Until 3000 { (Hand) -contains 'Middle' })
+    $s = See 'Pointer pad'; Fresh; $j = Start-Job { param($adb, $x, $y) & $adb shell input swipe $x $y $x $y 2500 } -ArgumentList $adb, $s.X, $s.Y; [void](Until 6000 { (Adb shell dumpsys input) -match 'Down: true|down=true' }); Start-Sleep -Milliseconds 300; Ask 'turn 0.6 0 500'; [void](Wait-Job $j); Remove-Job $j; Check 'a finger that rests holds it still' (@(Hand) -notcontains 'Click' -and [math]::Abs((Sum)[0]) -lt 200)
+    Fresh; Drag $s.X ($s.Y + 150) $s.X ($s.Y - 150) 400; Check 'a finger that slides scrolls' (Until 3000 { @((Hand) -like 'Wheel(-*').Count -gt 0 -and (Hand) -notcontains 'Click' })
     $s = Find 'Pointer pad'; if ($s) { Remove-Item "$tmp\hand.txt" -ErrorAction SilentlyContinue; Shell input tap $s.X $s.Y; Check 'there a tap clicks too' (Until 3000 { @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue) -contains 'Click' }) }
     [void](Tap 'Arrows'); Check 'the arrows come back' ((See 'OK') -ne $null)
     Shell input keyevent KEYCODE_VOLUME_UP; Check "the phone's volume keys are the TV's" (Until 3000 { @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue)[-1] -eq 'Louder' })
