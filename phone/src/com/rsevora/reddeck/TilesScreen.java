@@ -93,7 +93,14 @@ final class TilesScreen {
         film = last;
         now.set(p);
         // With a player there, even a paused one, the large card is its own; the film gets a line below the shortcuts.
-        again.set(p != null && quiet && last != null && !last.optString("id").equals(p.optString("film")) ? last : null);
+        boolean both = p != null && quiet && last != null && !last.optString("id").equals(p.optString("film"));
+        again.set(both ? last : null);
+        if (wide) return;
+        // The line has to stand clear of the bar below, with two rows of shortcuts above it.
+        int high = ui.dp(both ? 194 : 262);
+        if (now.view.getLayoutParams().height == high) return;
+        now.view.getLayoutParams().height = high;
+        now.view.requestLayout();
     }
 
     /** Built again only when something in it changed. */

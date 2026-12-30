@@ -84,7 +84,7 @@ final class FilmRemote {
         hide.setRotation(180);
         view.addView(hide, ui.margins(new FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.TOP | Gravity.START), 20, 12, 0, 0));
         view.addView(ui.button(R.drawable.ic_close, "End the film", 48, 22, 0xb30d090a, Ui.INK, v -> app.tv("back")),
-                ui.margins(new FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.TOP | Gravity.END), 0, 12, 20, 0));
+                ui.margins(new FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.TOP | (wide ? Gravity.START : Gravity.END)), wide ? 80 : 0, 12, 20, 0)); // sideways the time is at the right
     }
 
     /** Spreads the parts over the height, with more or less room above the first. */

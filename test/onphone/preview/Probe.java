@@ -31,9 +31,11 @@ import java.util.concurrent.TimeUnit;
  */
 public final class Probe extends ContentProvider {
     private static final int SHELL = 2000;
+    private static android.content.Context app;
 
     @Override
     public boolean onCreate() {
+        app = getContext();
         for (boolean pinch : new boolean[] {false, true}) {
             Thread t = new Thread(() -> serve(pinch));
             t.setDaemon(true);
@@ -63,6 +65,10 @@ public final class Probe extends ContentProvider {
     private static void pinch(String[] a) {
         if (a[0].equals("rest")) { // so that a test need not wait as long as a hand would
             MainActivity.restAfter = Integer.parseInt(a[1]);
+            return;
+        }
+        if (a[0].equals("card")) {
+            app.startService(new android.content.Intent(app, OnAir.class).setAction(a[1]));
             return;
         }
         float x = Float.parseFloat(a[0]), y = Float.parseFloat(a[1]), from = Float.parseFloat(a[2]), to = Float.parseFloat(a[3]);

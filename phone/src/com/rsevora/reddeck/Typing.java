@@ -38,7 +38,7 @@ final class Typing {
         this.app = app;
         view = new FrameLayout(app);
         LinearLayout l = ui.column(), head = ui.row(), names = ui.column(), field = ui.row();
-        l.setPadding(ui.dp(wide ? 32 : 20), ui.dp(wide ? 12 : 20), ui.dp(wide ? 32 : 20), ui.dp(16));
+        l.setPadding(ui.dp(wide ? 32 : 20), ui.dp(wide ? 8 : 20), ui.dp(wide ? 32 : 20), ui.dp(wide ? 0 : 16));
         head.addView(ui.button(R.drawable.ic_back, "Back to the arrows", 48, 24, Ui.GLASS, Ui.INK, v -> leave()), ui.box(48, 48));
         title = ui.text("", 24, Ui.INK, ui.strong, 1);
         under = ui.text("", 16, Ui.SOFT, ui.normal, 1);
@@ -86,8 +86,8 @@ final class Typing {
         });
         field.addView(text, new LinearLayout.LayoutParams(0, -1, 1));
         field.addView(ui.button(R.drawable.ic_close, "Clear", 48, 22, 0, Ui.SOFT, v -> text.setText("")), ui.box(48, 48));
-        l.addView(field, ui.margins(ui.box(-1, wide ? 60 : 68), 0, wide ? 12 : 22, 0, 0));
-        l.addView(ui.text("It shows on the TV as you type.", 17, Ui.SOFT, ui.normal, 1), ui.margins(ui.box(-1, -2), 0, wide ? 10 : 20, 0, 0));
+        l.addView(field, ui.margins(ui.box(-1, wide ? 60 : 68), 0, wide ? 8 : 22, 0, 0));
+        if (!wide) l.addView(ui.text("It shows on the TV as you type.", 17, Ui.SOFT, ui.normal, 1), ui.margins(ui.box(-1, -2), 0, 20, 0, 0));
         l.addView(new View(app), new LinearLayout.LayoutParams(1, 0, 1));
 
         LinearLayout safe = ui.row();
@@ -192,6 +192,9 @@ final class Typing {
         if (!open()) return;
         box = 0;
         put("");
+        // Some phones have a keyboard of their own for passwords; it is not to stay behind.
+        text.setInputType(InputType.TYPE_CLASS_TEXT);
+        keys().restartInput(text);
         keys().hideSoftInputFromWindow(text.getWindowToken(), 0);
         text.clearFocus();
         app.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
