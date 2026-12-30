@@ -12,9 +12,9 @@ An old Android phone as a control deck for a Windows PC. Four screens, and a TV 
 - **Films** - a folder of films (first D:\Movies, else Videos), with the places where VLC left them, sorted into shelves;
   films that belong together are one card.
   One that is still being downloaded has a shelf of its own until all of it is there; samples are left out.
-- **TV mode** - the monitor becomes a TV, and the phone its remote. The home page is a shelf in space: what was begun,
-  the services (Hotstar, Prime Video, Netflix, YouTube), what is new, film sets and all films; up and down change the
-  shelf, left and right move along it. OK opens a film's page, Play starts it at once. Films play in VLC, and the phone
+- **TV mode** - the monitor becomes a TV, and the phone its remote. The home page shows a large picture of the
+  chosen film over rows of cards: what was begun, the services (Hotstar, Prime Video, Netflix, YouTube), what is new,
+  film sets and all films. OK opens a film's page or a set, Play starts a film at once. Films play in VLC, and the phone
   then has a time line, volume, subtitles with their timing, and audio. Services are their websites in a full-screen
   window of their own, larger than on a desk; the arrows move a white frame through them. The remote has three ways:
   arrows, a touchpad, and pointing with the phone. OK on a text box brings the phone's keyboard, for searches and the
@@ -93,8 +93,8 @@ from the browser's address bar, kept only in memory, and never leaves the PC.
 - TV mode shows a service only once its page has drawn something; until then its colour covers for it. The service that
   was left last sleeps, muted, so that it is there again at once. It is closed when less than 400 MB of memory are free,
   after 15 minutes, or when another one is opened.
-- The TV's home page paints the light behind the shelf and the shade over it into one layer and only ever moves or fades
-  what lies on it, so that weak graphics keep up at 2560 × 1440. Only the seven cards near the front exist.
+- The TV's home page paints the large picture and the shade over it into one layer and only ever moves or fades
+  what lies on it, so that weak graphics keep up at 2560 × 1440. Rows far away are taken off the page.
 - While the phone shows a remote it asks Android to keep its Wi-Fi from resting between two presses. For the lock
   screen (`OnAir.java`) the link is kept while the app is not seen, but only while something plays or was paused less
   than ten minutes ago; else nothing of the app runs once it is left.

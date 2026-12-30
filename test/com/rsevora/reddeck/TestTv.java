@@ -176,6 +176,13 @@ public final class TestTv {
         keep("home");
         JSONObject m = new JSONObject(p.tv);
         TestPhone.check("the phone has the services in their colours", m.getJSONArray("apps").length() == 4 && m.getJSONArray("apps").getJSONArray(2).getString(0).equals("Netflix"));
+        keys("home", "down");
+        boolean set = tv(2000, x -> x.isNull("film") && x.isNull("n")) != null;
+        keys("ok");
+        TestPhone.check("a set opens and shows its films", set && tv(3000, x -> !x.isNull("film") && x.getString("at").equals("home")) != null);
+        keep("set");
+        keys("back");
+        TestPhone.check("Back leads to the set again", tv(3000, x -> x.isNull("film") && x.isNull("n")) != null);
         m = film();
         TestPhone.check("the phone is told which film is chosen", m != null && m.getString("at").equals("home") && m.getString("name").startsWith("Test"));
         keep("films");

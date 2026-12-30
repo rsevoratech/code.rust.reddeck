@@ -11,42 +11,47 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font
 body>*{position:absolute}
 #back{inset:0;isolation:isolate}
 #back canvas{position:absolute;width:100%;height:100%;will-change:opacity}
-#top{left:5vw;right:5vw;top:2.5vw;display:flex;justify-content:space-between;align-items:center;font-size:1.85vw;font-weight:500}
+#top{left:5vw;right:5vw;top:3vw;display:flex;justify-content:space-between;align-items:center;font-size:1.75vw;font-weight:500}
 #top svg{width:3vw;height:3vw}
 #home,#page{inset:0}
 #home>*,#page>*{position:absolute}
-#group{left:5vw;top:7.4vw;font-size:3.1vw;line-height:1.1;font-weight:600;white-space:nowrap}
-/* The shelf: the chosen one stands in front, the next ones wait behind it, turned towards it. */
-.s{position:absolute;left:5vw;top:13.1vw;width:46.25vw;height:26vw;transition:transform .3s var(--ease),opacity .3s;will-change:transform,opacity}
-.fresh{animation:in .22s}
-@keyframes in{from{opacity:0}}
-.face{position:absolute;inset:0;border-radius:1.25vw;overflow:hidden;background:#2a2022;display:grid;place-items:center;font-size:9vw;font-weight:600;color:#ffffff40}
-.face img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.face u{position:absolute;left:1.4vw;right:1.4vw;bottom:1.4vw;height:.6vw;background:#00000099}
-.face.app{align-content:center;gap:1.6vw;font-size:3.4vw;color:#fff}
-.face.app svg{width:9vw;height:9vw}
-.face.set img:nth-of-type(1){width:69%}
-.face.set img:nth-of-type(n+2){left:auto;right:0;width:30.4%;height:49.4%}
-.face.set img:nth-of-type(3){top:auto;bottom:0}
-.face.set img:nth-of-type(2):last-of-type{height:100%}
-.mirror{position:absolute;left:0;right:0;top:26.6vw;height:6vw;overflow:hidden;border-radius:1.25vw 1.25vw 0 0;opacity:.26;visibility:hidden;-webkit-mask-image:linear-gradient(#000,#0000);mask-image:linear-gradient(#000,#0000)}
-.near .mirror{visibility:visible}
-.front .mirror{height:3.4vw}
-.mirror .face{height:26vw;inset:0 0 auto;transform:scaleY(-1)}
-/* One mark for the whole shelf. It stays where it is; what is chosen comes to it. */
-#mark{left:4.3vw;top:12.4vw;width:47.65vw;height:27.4vw;border:.4vw solid var(--ink);border-radius:1.9vw}
-#say{left:5vw;top:43vw;width:62vw}
-#say b,#what b{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;font-size:4.5vw;line-height:1.1;font-weight:600}
-#say b.long{font-size:3.3vw;-webkit-line-clamp:2}
-#say p,#what p{display:flex;align-items:center;gap:1.4vw;margin-top:1vw;min-height:2vw;font-size:1.9vw;line-height:1;color:#f0e4df}
-u{display:block;border-radius:1vw;overflow:hidden;text-decoration:none}
-#say u,#what u{width:15.6vw;height:.55vw;background:#ffffff40;flex:none}
+#say{will-change:transform;left:5vw;top:0;width:56vw;height:21.6vw;display:flex;flex-direction:column;justify-content:flex-end}
+#say b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:5.4vw;line-height:1.04;font-weight:600;padding-bottom:.5vw}
+#say b.long{font-size:3.9vw}
+#say p{display:flex;align-items:center;gap:1.3vw;margin-top:.9vw;height:2vw;font-size:1.75vw;line-height:1;color:#f0e4df}
+#say u,.pic u{display:block;border-radius:1vw;overflow:hidden}
+#say u{width:15vw;height:.5vw;background:#ffffff40}
 u i{display:block;height:100%;border-radius:1vw;background:var(--red)}
-#menu{right:5vw;bottom:3.4vw;text-align:right;font-size:1.55vw;line-height:1.55;font-weight:500;color:#a99d99}
-#menu .on{color:var(--ink);font-weight:600}
+#rows{left:0;right:0;top:23.4vw;transition:transform .22s var(--ease);will-change:transform}
+.row{position:absolute;left:5vw;transition:opacity .18s;will-change:opacity}
+.row h2{height:3.3vw;font-size:1.7vw;line-height:2.2vw;font-weight:500;color:var(--soft);white-space:nowrap}
+.row.now h2{color:var(--ink);font-weight:600}
+/* Further lines of the same films carry their name only while they are in use. */
+.row.more h2{position:absolute;top:-3.3vw;opacity:0;transition:opacity .18s}
+.row.more.now h2{opacity:1}
+.line{display:flex;gap:1.6vw;transition:transform .22s var(--ease);will-change:transform}
+.card{flex:none;width:21.3vw}
+.pic{position:relative;transition:transform .22s var(--ease);height:11.6vw;border-radius:.9vw;overflow:hidden;background:#2a2022;display:grid;place-items:center;font-size:4vw;font-weight:600;color:#ffffff40}
+.pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.pic u{position:absolute;left:.8vw;right:.8vw;bottom:.8vw;height:.45vw;background:#00000080}
+.card em{display:block;transition:transform .22s var(--ease);font-style:normal;font-size:1.35vw;line-height:1.3;margin-top:.8vw;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* What is chosen comes a little nearer. */
+.card.sel .pic{transform:scale(1.05)}
+.card.sel em{color:var(--ink);transform:translateY(.55vw)}
+.set .pic img:nth-of-type(1){width:69%}
+.set .pic img:nth-of-type(n+2){left:auto;right:0;width:30.2%;height:49%}
+.set .pic img:nth-of-type(3){top:auto;bottom:0}
+.set .pic img:nth-of-type(2):last-of-type{height:100%}
+.app .pic{height:7.2vw;display:flex;align-items:center;padding:0 1.6vw;font-size:2.1vw;line-height:1;color:#fff}
+.app svg{position:absolute;right:-1vw;bottom:-1.9vw;width:8vw;height:8vw;opacity:.24}
+/* One mark for the whole screen. It has a place of its own; the rows glide beneath it. */
+#mark{left:3.85vw;top:25.79vw;width:23.6vw;height:13.42vw;border:.36vw solid var(--ink);border-radius:1.6vw;transition:transform .22s var(--ease);will-change:transform;display:none}
+#mark.app{top:25.9vw;height:8.8vw}
 /* The page of a film. */
 #what{left:5vw;top:7vw;width:64vw;height:21vw;display:flex;flex-direction:column;justify-content:flex-end}
-#what b{flex:none;-webkit-line-clamp:2;font-size:5.9vw;line-height:1.05;padding-bottom:.4vw}
+#what p{display:flex;align-items:center;gap:1.4vw;margin-top:.9vw;min-height:2vw;font-size:1.75vw;line-height:1;color:#f0e4df;flex:none}
+#what u{display:block;width:15vw;height:.5vw;border-radius:1vw;overflow:hidden;background:#ffffff40;flex:none}
+#what b{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;font-weight:600;flex:none;-webkit-line-clamp:2;font-size:5.9vw;line-height:1.05;padding-bottom:.4vw}
 #what b.long{font-size:4.2vw}
 #do{left:5vw;top:31vw;display:flex;gap:1.8vw}
 #do div{display:flex;align-items:center;gap:1.3vw;height:6vw;padding:0 2.4vw 0 1.9vw;border-radius:1.7vw;background:#2a2022;font-size:1.85vw;font-weight:600;line-height:1.25}
@@ -60,7 +65,10 @@ u i{display:block;height:100%;border-radius:1vw;background:var(--red)}
 #more .m{position:relative;width:17.2vw;height:9.7vw;margin:0}
 #more .face{border-radius:.9vw;font-size:3vw}
 #more .face u{left:.8vw;right:.8vw;bottom:.8vw;height:.45vw}
-.sel{outline:.4vw solid var(--ink);outline-offset:.4vw}
+.face{position:absolute;inset:0;overflow:hidden;background:#2a2022;display:grid;place-items:center;font-weight:600;color:#ffffff40}
+.face img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.face u{position:absolute;background:#00000099}
+#page .sel{outline:.4vw solid var(--ink);outline-offset:.4vw}
 #more .sel{border-radius:.9vw}
 #cover{inset:0;transform-origin:0 0;display:none}
 #wait{inset:0;padding:0 10vw;display:none;place-content:center;justify-items:center;gap:2.4vw;text-align:center;font-size:6vw;font-weight:600;line-height:1.05}
@@ -71,23 +79,24 @@ u i{display:block;height:100%;border-radius:1vw;background:var(--red)}
 #wait.on{display:grid}
 #wait.on i:after{animation:go 1s infinite ease-in-out}
 @keyframes go{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01s!important}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
 <div id="back"><canvas></canvas><canvas></canvas></div>
-<div id="home"><div id="group"></div><div id="shelf"></div><div id="mark"></div><div id="say"><b></b><p><u hidden><i></i></u><span></span></p></div><div id="menu"></div></div>
-<div id="page" hidden><div id="what"><b></b><p></p><p><u><i></i></u><span></span></p></div><div id="do"></div><div id="more"><h2></h2><div></div></div></div>
 <div id="top"><svg viewBox="24 28 56 52"><path fill="#80282d" d="M71.3,40.63 A15,15 0 0 1 71.3,67.37 A20.7,20.7 0 0 0 71.3,40.63 Z"/><path fill="#bc3e3a" d="M63.52,37.55 A18.3,18.3 0 0 1 63.52,70.45 A24.4,24.4 0 0 0 63.52,37.55 Z"/><path fill="#ff5a4d" d="M33,32 H45.5 A22,22 0 0 1 45.5,76 H33 A5,5 0 0 1 28,71 V37 A5,5 0 0 1 33,32 Z"/><circle cx="45.5" cy="54" r="10.8" fill="#fff6f2"/></svg><span id="clock"></span></div>
+<div id="home"><div id="say"><b></b><p><u hidden><i></i></u><span></span></p></div>
+<div id="rows"></div><div id="mark"></div></div>
+<div id="page" hidden><div id="what"><b></b><p></p><p><u><i></i></u><span></span></p></div><div id="do"></div><div id="more"><h2></h2><div></div></div></div>
 <div id="cover"></div><div id="wait"><b></b><i></i></div>
 <script>
 {
 const $=i=>document.getElementById(i),pc=window.chrome.webview,tell=m=>pc.postMessage(m);
-/* Shapes of our own for the services, in the order of the PC's list, and for the buttons. */
+/* Four cards fill a line; a step is one card with its gap. */
+const LINE=4,STEP=22.9,HEAD=3.3,FILM=16.4,APP=9.6;
+/* Shapes of our own for the services, in the order of the PC's list. */
 const SHAPE=['M12 1l3 8 8 .5-6.300 5 2.300 8L12 17.500 5 22.500l2.300-8L1 9.500 9 9z','M4 5v14l16-7z','M5 2h4l6 13V2h4v20h-4L9 9v13H5z','M2 6h20v12H2zM10 9v6l5-3z'];
 const PLAY='M7 4.500v15l12.500-7.500z',ANEW='M12 5V1.500L6.500 6 12 10.500V7a5.500 5.500 0 11-5.500 5.500h-2A7.500 7.500 0 1012 5z';
-/* How many of the shelf are there at once: behind the front one, and gone before it. */
-const AHEAD=5,GONE=1;
-let services=[],films=null,groups=[],sets=[],r=0,moved=false,busy=false,last='';
-/* A set that was opened, and the film whose page is open: its button or, below, its place among the others. */
+let services=[],films=null,rows=[],sets=[],r=0,moved=false,busy=false,last='';
+/* A set that was opened, with the place one comes back to, and the film whose page is open. */
 let inside=null,page=null;
 const mins=ms=>{const m=Math.max(1,Math.round(ms/60000));return m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+m%60+' min':'')};
 const clock=ms=>{const s=Math.floor(ms/1000),h=Math.floor(s/3600),p=n=>String(n).padStart(2,'0');return (h?h+':'+p(Math.floor(s/60)%60):Math.floor(s/60))+':'+p(s%60)};
@@ -97,8 +106,8 @@ const seen=f=>f.at>0&&f.dur>0?Math.min(100,f.at/f.dur*100):0;
 const years=l=>{const y=l.map(f=>f.year).filter(Boolean),a=Math.min(...y),b=Math.max(...y);return l.length+' films'+(y.length?a===b?', '+a:', '+a+' to '+b:'')};
 const el=(t,cl,s)=>{const e=document.createElement(t);if(cl)e.className=cl;if(s!==undefined)e.textContent=s;return e};
 const line=p=>{const u=el('u'),i=el('i');i.style.width=p+'%';u.append(i);return u};
-const draw=d=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg'),p=document.createElementNS(s.namespaceURI,'path');s.setAttribute('viewBox','0 0 24 24');p.setAttribute('d',d);p.setAttribute('fill','currentColor');p.setAttribute('fill-rule','evenodd');s.append(p);return s};
 const mix=(c,t)=>'#'+[1,3,5].map((i,k)=>Math.round(parseInt(c.slice(i,i+2),16)*(1-t)+[12,8,9][k]*t).toString(16).padStart(2,'0')).join('');
+const draw=d=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg'),p=document.createElementNS(s.namespaceURI,'path');s.setAttribute('viewBox','0 0 24 24');p.setAttribute('d',d);p.setAttribute('fill','currentColor');p.setAttribute('fill-rule','evenodd');s.append(p);return s};
 /* "Rocky IV" and "Rocky" both belong to "Rocky". The phone sorts them the same way. */
 const NUMBER=/^(.+?)[\s:,-]+(?:(?:Part|Chapter|Vol\.?|Volume)\s+)?(?:[IVX]{1,5}|\d{1,2})(?:[\s:,-].*)?$/;
 const series=t=>(NUMBER.exec(t)||[,t])[1];
@@ -106,64 +115,74 @@ const series=t=>(NUMBER.exec(t)||[,t])[1];
 /* A film's picture; one that is not made yet is asked for and comes later. */
 const asked=new Set(),none=new Set(),fresh=new Map(),url=id=>'p/'+id+'.jpg'+(fresh.get(id)||'');
 function picture(f){const i=el('img');i.dataset.id=f.id;i.decoding='async';i.alt='';i.onerror=()=>{i.style.visibility='hidden';none.add(f.id);if(!asked.has(f.id)){asked.add(f.id);tell({t:'pic',id:f.id})}};i.onload=()=>i.style.visibility='';i.src=url(f.id);return i}
-const key=o=>o.film?o.film.id:o.app?'n'+o.n:'set '+o.set;
+function face(p,f){p.append(picture(f));const s=seen(f);if(s)p.append(line(s));return p}
 const name=o=>o.film?o.film.title:o.app?o.app.name:o.set;
-function face(o,mirror){
- const e=el('div','face'+(o.app?' app':o.set?' set':''),o.app?undefined:name(o).slice(0,1));
- if(o.app){e.style.background=o.app.color;e.append(draw(SHAPE[o.n]||''));if(!mirror)e.append(o.app.name)}
- else if(o.film){e.append(picture(o.film));const s=seen(o.film);if(s&&!mirror)e.append(line(s))}
- else e.append(...o.films.slice(0,3).map(picture));
+function card(o){
+ const e=el('div','card'+(o.app?' app':o.set?' set':'')),p=el('div','pic',o.app?name(o):name(o).slice(0,1));e.append(p);
+ if(o.app){p.style.background=o.app.color;p.append(draw(SHAPE[o.n]||''))}
+ else{o.film?face(p,o.film):p.append(...o.films.slice(0,3).map(picture));e.append(el('em','',name(o)))}
  return e;
 }
-function build(){
- const was=now(),had=was&&key(was.all[was.c]),group=was&&was.name,whole=(films||[]).filter(f=>!f.part),film=f=>({film:f});
- const kept=new Map(groups.map(g=>[g.name,key(g.all[g.c])]));
- const by=new Map();for(const f of whole){const k=series(f.title).toLowerCase();by.has(k)?by.get(k).push(f):by.set(k,[f])}
- sets=[...by.values()].filter(l=>l.length>1).map(l=>{l.sort((a,b)=>(a.year||0)-(b.year||0));return {set:series(l[0].title),films:l}}).sort((a,b)=>a.set.localeCompare(b.set));
- groups=[];
- const add=(name,all)=>{if(all.length)groups.push({name,all,c:Math.max(0,all.findIndex(o=>moved&&key(o)===kept.get(name)))})};
- add('Continue watching',whole.filter(f=>f.at>0).sort((a,b)=>a.last-b.last).map(film));
- add('Services',services.map((app,n)=>({app,n})));
- if(whole.length>10)add('Recently added',whole.slice(0,10).map(film)); // the PC names the newest first
- add('Film sets',sets.slice());
- add('All films',whole.slice().sort((a,b)=>a.title.localeCompare(b.title)).map(film));
- r=0;
- if(inside){const s=sets.find(s=>s.set===inside.name);inside=s?group_of(s,had):null}
- if(moved&&group&&!inside)r=Math.max(0,groups.findIndex(g=>g.name===group));
- if(page){const f=whole.find(f=>f.id===page.film.id);page=f?{...page,film:f}:null;if(page)page.c=Math.min(page.c,(page.low?others(f):doing(f)).length-1);if(page&&page.c<0){page.low=false;page.c=0}}
- clear();last='';show();
+/* A row is only made once it comes near, and leaves the page when it is far away. */
+function make(w){
+ const e=el('div','row'+(w.more?' more':'')),l=el('div','line');e.style.top=w.y+'vw';e.append(el('h2','',w.name),l);
+ w.cards=w.all.map((o,i)=>{const c=card(o);c.onclick=()=>{r=rows.indexOf(w);w.c=i;show();go()};l.append(c);return c});
+ w.line=l;return w.el=e;
 }
-const group_of=(s,had)=>({name:s.set,all:s.films.map(f=>({film:f})),c:Math.max(0,s.films.findIndex(f=>f.id===had))});
-const now=()=>inside||groups[r];
-const held=new Map();
-function clear(){held.forEach(e=>e.remove());held.clear()}
-const place=n=>n<0?`perspective(117vw) translate3d(${-48.4+n*4.7}vw,0,12.5vw) rotateY(24deg)`:n?`perspective(117vw) translate3d(${30.3+n*12.35}vw,0,${-11.7-n*5.8}vw) rotateY(-46deg)`:'perspective(117vw) translate3d(0,0,0)';
-let later=0,first=true,shelf='';
+const key=o=>o.film?o.film.id:o.app?'n'+o.n:'set '+o.set;
+/* Rows one under the other; films of which all are shown are laid in lines of four. */
+function lay(groups){
+ const out=[];let y=0;
+ const add=(name,all,more)=>{const h=(more?0:HEAD)+(all[0].app?APP:FILM);out.push({name,all,more,y,c:0,x:0});y+=h};
+ for(const [name,all,grid] of groups){if(!grid&&all.length)add(name,all);else for(let i=0;i<all.length;i+=LINE)add(name,all.slice(i,i+LINE),i>0)}
+ return out;
+}
+/* Rows that were made anew are entered where one was. */
+function back(rows,was){
+ const id=key(was.all[was.c]),same=rows.findIndex(w=>w.name===was.name&&w.all.some(o=>key(o)===id));
+ if(same<0)return Math.max(0,rows.findIndex(w=>w.name===was.name));
+ rows[same].c=rows[same].all.findIndex(o=>key(o)===id);return same;
+}
+function build(){
+ const whole=(films||[]).filter(f=>!f.part),film=f=>({film:f}),by=new Map();
+ for(const f of whole){const k=series(f.title).toLowerCase();by.has(k)?by.get(k).push(f):by.set(k,[f])}
+ sets=[...by.values()].filter(l=>l.length>1).map(l=>{l.sort((a,b)=>(a.year||0)-(b.year||0));return {set:series(l[0].title),films:l}}).sort((a,b)=>a.set.localeCompare(b.set));
+ const home=lay([
+  ['Continue watching',whole.filter(f=>f.at>0).sort((a,b)=>a.last-b.last).map(film)],
+  ['Apps',services.map((app,n)=>({app,n}))],
+  ['Recently added',whole.length>10?whole.slice(0,10).map(film):[]], // the PC names the newest first
+  ['Film sets',sets],
+  ['All films',whole.slice().sort((a,b)=>a.title.localeCompare(b.title)).map(film),true]]);
+ const was=rows[r],from=inside?inside.rows[inside.r]:was,h=moved&&from?back(home,from):0,set=inside&&sets.find(s=>s.set===inside.set);
+ if(set){inside={set:set.set,rows:home,r:h};rows=lay([[set.set,set.films.map(film),true]]);r=back(rows,was)}
+ else{inside=null;rows=home;r=h}
+ if(page){const f=whole.find(f=>f.id===page.film.id);page=f?{...page,film:f}:null;if(page)page.c=Math.min(page.c,(page.low?others(f):doing(f)).length-1);if(page&&page.c<0){page.low=false;page.c=0}}
+ $('rows').replaceChildren();last='';show();
+}
+function enter(s){inside={set:s.set,rows,r};rows=lay([[s.set,s.films.map(f=>({film:f})),true]]);r=0;$('rows').replaceChildren();last='';show()}
+function out(){rows=inside.rows;r=inside.r;inside=null;rows.forEach(w=>w.el=null);$('rows').replaceChildren();last='';show()}
+let later=0,first=true;
 function show(){
- const w=now();if(!w)return;
+ const w=rows[r];if(!w)return;
  $('home').hidden=!!page;$('page').hidden=!page;
  if(page)return sheet();
- if(shelf!==w.name){clear();shelf=w.name}
- w.all.forEach((o,i)=>{
-  const n=i-w.c,k=key(o);let e=held.get(k);
-  if(n<-GONE||n>AHEAD+1){if(e){e.remove();held.delete(k)}return}
-  if(!e){
-   const m=el('div','mirror');m.append(face(o,true));e=el('div','s'+(shelf===last.split('|')[0]?'':' fresh'));e.append(face(o),m);held.set(k,e);$('shelf').append(e);
-   e.onclick=()=>{const w=now(),i=w.all.findIndex(o=>key(o)===k);if(i===w.c)return go();w.c=i;moved=true;show()};
-  }
-  e.classList.toggle('front',!n);e.classList.toggle('near',n===0||n===1);
-  e.style.transform=place(n);e.style.zIndex=20-Math.abs(n);e.style.opacity=n<0||n>AHEAD?0:1;
+ rows.forEach((o,i)=>{
+  if(i>=r-1&&i<=r+2){if(!o.el)make(o);if(!o.el.isConnected)$('rows').append(o.el)}else if(o.el&&(i<r-4||i>r+5)){o.el.remove();o.el=null}
+  if(o.el){o.el.style.opacity=i<r?0:1;o.el.classList.toggle('now',i===r)}
  });
- const o=w.all[w.c],f=o.film,at=w.name+'|'+key(o);
- if(at===last)return;last=at;
- $('group').textContent=w.name;
- $('menu').replaceChildren(...(inside?[]:groups).map((g,i)=>el('div',i===r?'on':'',g.name)));
- const [t,p]=$('say').children,s=f?seen(f):0;
- t.textContent=name(o);t.className=name(o).length>26?'long':'';
+ w.x=Math.max(0,Math.min(Math.max(w.x,w.c-LINE+1),w.c));
+ w.line.style.transform=w.x?`translateX(${-w.x*STEP}vw)`:'';
+ $('rows').style.transform=`translateY(${-(w.y-(w.more?HEAD:0))}vw)`;
+ document.querySelector('.sel')?.classList.remove('sel');w.cards[w.c].classList.add('sel');
+ const o=w.all[w.c],f=o.film,m=$('mark');
+ m.style.display='block';m.className=o.app?'app':'';m.style.transform=`translateX(${(w.c-w.x)*STEP}vw)`;
+ const now=w.name+key(o);if(now===last)return;last=now;
+ const [t,p]=$('say').children,title=name(o),s=f?seen(f):0;
+ t.textContent=title;t.className=title.length>22?'long':'';
  p.lastChild.textContent=f?about(f):o.app?'Opens with your own sign-in':years(o.films);p.firstChild.hidden=!s;p.firstChild.firstChild.style.width=s+'%';
+ // The large picture changes, and the phone is told, only where one stops.
  stop(()=>{behind(o);tell(f?{t:'at',id:f.id}:o.app?{t:'at',n:o.n}:{t:'at'})});
 }
-/* The large picture changes, and the phone is told, only where one stops. */
 function stop(f){clearTimeout(later);if(first){first=false;f()}else later=setTimeout(f,90)}
 /* ---- the page of a film ---- */
 const doing=f=>f.at>0?[[PLAY,'Resume','from '+clock(f.at),f.at],[ANEW,'Start over','',0]]:[[PLAY,'Play','',0]];
@@ -177,7 +196,7 @@ function sheet(){
   t.textContent=f.title;t.className=f.title.length>22?'long':'';a.textContent=facts(f);b.hidden=!f.at;b.lastChild.textContent=f.at?about(f):'';b.firstChild.hidden=!s;b.firstChild.firstChild.style.width=s+'%';
   $('do').replaceChildren(...doing(f).map(([d,n,u,at],i)=>{const e=el('div',i?'':'first'),w=el('span','',n);if(u)w.append(el('small','',u));e.append(draw(d),w);e.onclick=()=>play(f,at);return e}));
   $('more').hidden=!l.length;$('more').firstChild.textContent='More in this set';
-  $('more').lastChild.replaceChildren(...l.map(o=>{const e=el('div','m');e.append(face({film:o}));e.onclick=()=>open(o);return e}));
+  $('more').lastChild.replaceChildren(...l.map(o=>{const e=el('div','m');e.append(face(el('div','face',o.title.slice(0,1)),o));e.onclick=()=>open(o);return e}));
   stop(()=>{behind({film:f},true);tell({t:'at',id:f.id})});
  }
  [...$('do').children].forEach((e,i)=>e.classList.toggle('sel',!page.low&&i===page.c));
@@ -195,71 +214,72 @@ function turn(k){
  else if(k==='ok')return page.low?open(others(page.film)[page.c]):play(page.film,doing(page.film)[page.c][3]);
  show();
 }
-/* The ground and the shade over it are painted into one, so that a frame has a single large layer to draw. Behind the
-   shelf it is only the light of the picture, on a film's page the picture itself. Two take turns: the new one fades in
-   over the old one. */
-const backs=[...document.querySelectorAll('#back canvas')],WIDE=1280,soft=el('canvas');soft.width=160;soft.height=90;let high=0,front=0,shown='',turnOf=0,until=0,chosen=null;
-const LIGHT=[[0,[.04,'ff'],[.34,'c0'],[.7,'58'],[1,'99']]],WHOLE=[[90,[0,'f2'],[.38,'b3'],[.74,'00']],[0,[0,'ff'],[.3,'e6'],[.66,'00']],[180,[0,'99'],[.16,'00']]];
+
+/* The large picture and the shade over it are painted into one, so that a frame has a single large layer to draw and not
+   three. Two take turns: the new one fades in over the old one. */
+const backs=[...document.querySelectorAll('#back canvas')],WIDE=1280;let high=0,front=0,shown='',turnOf=0,until=0,chosen=null;
+const low=[0,[0,'f2'],[.22,'c0'],[.6,'00']],shades=[[0,[.14,'ff'],[.4,'e0'],[.55,'8c'],[.74,'00']],[90,[0,'e6'],[.3,'a6'],[.62,'00']],[200,[0,'b3'],[.26,'00']]];
 function size(){high=Math.round(WIDE*innerHeight/innerWidth)||720;backs.forEach(b=>{b.width=WIDE;b.height=high});shown='';paint(backs[front],null,'#0c0809')}
-function fill(g,i,w,h,by=0){const k=Math.max(w/i.naturalWidth,h/i.naturalHeight)*(1+by),x=i.naturalWidth*k,y=i.naturalHeight*k;g.drawImage(i,(w-x)/2,(h-y)/2,x,y)}
-function paint(b,i,color,whole){
+function paint(b,i,color,full){
  const g=b.getContext('2d',{alpha:false});g.fillStyle=color;g.fillRect(0,0,WIDE,high);
- if(i&&whole)fill(g,i,WIDE,high);
- else if(i){const s=soft.getContext('2d',{alpha:false});s.filter='blur(12px)';fill(s,i,160,90,.3);g.imageSmoothingQuality='high';g.drawImage(soft,0,0,WIDE,high)}
- for(const [deg,...stops] of whole?WHOLE:LIGHT){
+ if(i){const k=Math.max(WIDE/i.naturalWidth,high/i.naturalHeight),w=i.naturalWidth*k,h=i.naturalHeight*k;g.drawImage(i,(WIDE-w)/2,(high-h)/2,w,h)}
+ for(const [deg,...stops] of full?[low,...shades.slice(1)]:shades){
   const a=deg*Math.PI/180,l=(Math.abs(WIDE*Math.sin(a))+Math.abs(high*Math.cos(a)))/2,x=Math.sin(a)*l,y=-Math.cos(a)*l,s=g.createLinearGradient(WIDE/2-x,high/2-y,WIDE/2+x,high/2+y);
   stops.forEach(([at,solid])=>s.addColorStop(at,'#0c0809'+solid));g.fillStyle=s;g.fillRect(0,0,WIDE,high);
  }
 }
-async function behind(o,whole){
- chosen=[o,whole];
- const n=++turnOf,f=o.film||(o.films&&o.films[0]),src=f&&!none.has(f.id)?url(f.id):'',color=o.app?o.app.color:'#0c0809',is=(src||color)+(whole?' whole':'');
- if(is===shown)return;
+async function behind(o,full=!!page){
+ chosen=o;
+ const n=++turnOf,f=o.film||(o.films&&o.films[0]),src=f&&!none.has(f.id)?url(f.id):'',color=o.app?mix(o.app.color,.35):'#0c0809';
+ const want=(src||color)+(full?" full":"");
+ if(want===shown)return;
  let i=null;
  if(src){i=new Image();i.src=src;try{await i.decode()}catch{i=null}}
  const left=until-performance.now();if(left>0)await new Promise(r=>setTimeout(r,left));
  if(n!==turnOf)return;
- const old=backs[front],b=backs[front^=1];shown=is;until=performance.now()+320;
- paint(b,i,color,whole);
+ const old=backs[front],b=backs[front^=1];shown=want;until=performance.now()+320;
+ paint(b,i,color,full);
  old.style.cssText='z-index:0;opacity:1';b.style.cssText='z-index:1;opacity:0';b.offsetWidth;b.style.cssText='z-index:1;opacity:1;transition:opacity .3s';
 }
-const anew=()=>{shown='';if(chosen)behind(...chosen)};backs.forEach(b=>b.addEventListener('contextrestored',anew)); // the graphics part was started again
+const anew=()=>{shown='';if(chosen)behind(chosen)};backs.forEach(b=>b.addEventListener('contextrestored',anew)); // the graphics part was started again
 size();addEventListener('resize',()=>{size();anew()});
 /* What was chosen is on its way: a service in its colour, a film over its own picture. */
 function wait(name,color,grow){
- const c=$('cover').style;busy=true;
- $('wait').firstChild.textContent=name;$('wait').className=name.length>22?'on long':'on';
- c.background=color||'#0c0809d9';c.transition='none';c.display='block';c.transform='none';
- if(grow){c.transform=`translate(5vw,13.1vw) scale(.4625,${26*innerWidth/100/innerHeight})`;$('cover').offsetWidth;c.transition='transform .26s cubic-bezier(.2,.8,.2,1)';c.transform='none'}
+ const c=$('cover').style,w=rows[r];busy=true;
+ $('wait').firstChild.textContent=name;$('wait').className=name.length>22?'on long':'on';$('mark').style.display='none';
+ c.background=color||'#0c0809c4';c.transition='none';c.display='block';c.transform='none';
+ if(grow&&w){c.transform=`translate(${5+(w.c-w.x)*STEP}vw,26.7vw) scale(.213,${7.2*innerWidth/100/innerHeight})`;$('cover').offsetWidth;c.transition='transform .26s cubic-bezier(.2,.8,.2,1)';c.transform='none'}
 }
-function ready(){busy=false;$('cover').style.display='none';$('wait').className=''}
+function ready(){busy=false;$('cover').style.display='none';$('wait').className='';if(rows.length)$('mark').style.display='block'}
 function play(f,at=f.at||0){if(busy)return;wait(f.title);tell({t:'film',id:f.id,at})}
 function go(){
- const w=now(),o=w.all[w.c];if(busy)return;
+ const o=rows[r].all[rows[r].c];if(busy)return;
  if(o.film)return open(o.film);
- if(o.set){inside=group_of(o);moved=true;return show()}
+ if(o.set){moved=true;return enter(o)}
  wait(o.app.name,o.app.color,true);tell({t:'site',n:o.n});
 }
 function press(k){
  if(busy){if(k==='back')ready();return}
  document.documentElement.classList.remove('mouse');
- const w=now();if(!w)return;
+ const w=rows[r];if(!w)return;
  moved=true;
- if(k==='top'){page=inside=null;shownPage='';last='';r=0;groups[0].c=0;return show()}
- if(k==='play'){const f=page?page.film:w.all[w.c].film||(groups[0].all[0].film);return f&&play(f)}
+ if(k==='top'){page=null;shownPage='';last='';if(inside)out();r=0;rows[0].c=0;return show()}
+ if(k==='play'){const o=w.all[w.c],f=page?page.film:o.film||(o.set?o.films.find(f=>f.at>0)||o.films[0]:rows[0].all[0].film);return f&&play(f)}
  if(page)return turn(k);
  if(k==='ok')return go();
  if(k==='left')w.c=Math.max(0,w.c-1);
  else if(k==='right')w.c=Math.min(w.all.length-1,w.c+1);
- else if(k==='back'){if(inside)inside=null;else{r=0;groups[0].c=0}}
- else if(!inside&&k==='up')r=Math.max(0,r-1);
- else if(!inside&&k==='down')r=Math.min(groups.length-1,r+1);
+ else if(k==='up'||k==='down'){
+  r=Math.max(0,Math.min(rows.length-1,r+(k==='up'?-1:1)));
+  if(rows[r]!==w&&rows[r].name===w.name)rows[r].c=Math.min(w.c,rows[r].all.length-1); // straight up and down among the films
+ }else if(k==='back'){if(inside)return out();r=0;rows[0].c=0}
  show();
 }
-/* The phone opened a service by itself; it is chosen so that one comes back to it. */
+/* The phone opened a service by itself; its tile is chosen so that one comes back to it. */
 function straight(n){
- const i=groups.findIndex(w=>w.all[0].app);if(i<0||!services[n])return;
- ready();page=inside=null;shownPage='';last='';r=i;groups[i].c=n;moved=true;show();wait(services[n].name,services[n].color);
+ page=null;shownPage='';if(inside)out();
+ const i=rows.findIndex(w=>w.all[0].app);if(i<0||!services[n])return;
+ ready();r=i;rows[i].c=n;moved=true;show();wait(services[n].name,services[n].color);
 }
 let slow=0;
 pc.addEventListener('message',e=>{const m=e.data;
@@ -271,14 +291,14 @@ pc.addEventListener('message',e=>{const m=e.data;
  else if(m.t==='films'){const l=m.list||[];if(films&&JSON.stringify(l)===JSON.stringify(films))return;films=l;clearTimeout(slow);build()}
  else if(m.t==='pic'&&m.ok){
   none.delete(m.id);fresh.set(m.id,'?'+Date.now());
-  document.querySelectorAll('.face img').forEach(i=>{if(i.dataset.id===m.id)i.src=url(m.id)});
-  const f=chosen&&(chosen[0].film||(chosen[0].films&&chosen[0].films[0]));if(f&&f.id===m.id)behind(...chosen);
+  document.querySelectorAll('.card img,.face img').forEach(i=>{if(i.dataset.id===m.id)i.src=url(m.id)});
+  const f=chosen&&(chosen.film||(chosen.films&&chosen.films[0]));if(f&&f.id===m.id)behind(chosen);
  }
 });
 addEventListener('keydown',e=>{const k={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Enter:'ok',' ':'play',Backspace:'back'}[e.key];if(k){e.preventDefault();press(k)}else if(e.key==='Escape')tell({t:'close'})});
 addEventListener('mousemove',e=>{if(e.movementX||e.movementY)document.documentElement.classList.add('mouse')});
-let rolled=0;addEventListener('wheel',e=>{if(e.timeStamp-rolled<140||!e.deltaY)return;rolled=e.timeStamp;press(e.deltaY>0?'right':'left')},{passive:true});
-const time=()=>{const s=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});if($('clock').textContent!==s)$('clock').textContent=s};time();setInterval(time,5000);
+let rolled=0;addEventListener('wheel',e=>{if(e.timeStamp-rolled<140||!e.deltaY)return;rolled=e.timeStamp;press(e.deltaY>0?'down':'up')},{passive:true});
+const now=()=>{const s=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});if($('clock').textContent!==s)$('clock').textContent=s};now();setInterval(now,5000);
 tell({t:'ready'});
 }
 </script></body></html>
