@@ -21,7 +21,7 @@ body>*{position:absolute}
 #say p{display:flex;align-items:center;gap:1.3vw;margin-top:.9vw;height:2vw;font-size:1.75vw;line-height:1;color:#f0e4df}
 #say u,.pic u{display:block;border-radius:1vw;overflow:hidden}
 #say u{width:15vw;height:.5vw;background:#ffffff40}
-u i{display:block;height:100%;border-radius:1vw;background:var(--red)}
+u i{display:block;transform-origin:0 0;height:100%;border-radius:1vw;background:var(--red)}
 #rows{left:0;right:0;top:23.4vw;transition:transform .22s var(--ease);will-change:transform}
 .row{position:absolute;left:5vw;transition:opacity .18s;will-change:opacity}
 .row h2{height:3.3vw;font-size:1.7vw;line-height:2.2vw;font-weight:500;color:var(--soft);white-space:nowrap}
@@ -85,9 +85,38 @@ u i{display:block;height:100%;border-radius:1vw;background:var(--red)}
 #wait.on{display:grid}
 #wait.on i:after{animation:go 1s infinite ease-in-out}
 @keyframes go{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+/* What moves by itself. The picture comes nearer very slowly, towards the corner away from the words. */
+#back{transition:transform 1.1s var(--ease)}
+.paged #back{transform:scale(1.05)}
+#back canvas{transform-origin:82% 22%;animation:near 22s ease-in-out infinite alternate}
+@keyframes near{to{transform:scale(1.13) translate(-1.1vw,.7vw)}}
+/* A service has no picture: light in its colour wanders, and its shape floats. */
+#glow,#shape{position:absolute;inset:0;z-index:2;overflow:hidden;opacity:0;visibility:hidden;transition:opacity .6s,visibility .6s}
+.app-on #glow{opacity:.75;visibility:visible}
+.app-on #shape{opacity:.16;visibility:visible}
+#glow i{position:absolute;border-radius:50%;background:radial-gradient(closest-side,var(--c,#0000),transparent)}
+#glow i:first-child{width:58vw;height:58vw;right:-10vw;top:-26vw;opacity:.62;animation:one 20s ease-in-out infinite alternate}
+#glow i:last-child{width:46vw;height:46vw;left:26vw;top:-28vw;opacity:.42;animation:two 26s ease-in-out infinite alternate}
+#shape svg{position:absolute;right:15vw;top:1.2vw;width:22vw;height:22vw;color:#fff;animation:float 9s ease-in-out infinite alternate}
+@keyframes one{to{transform:translate(-24vw,9vw) scale(1.16)}}
+@keyframes two{from{transform:scale(.9)}to{transform:translate(26vw,12vw) scale(1.2)}}
+@keyframes float{from{transform:translateY(1vw) rotate(-7deg)}to{transform:translateY(-.6vw) rotate(6deg)}}
+#top path:nth-of-type(-n+2){animation:wave 3.2s ease-in-out 3}
+#top path:nth-of-type(2){animation-delay:-.35s}
+@keyframes wave{0%,55%,100%{opacity:1}28%{opacity:.25}}
+/* Nobody is there: nothing has to be drawn. */
+.rest #back *,.rest #top *{animation-play-state:paused!important}
+/* What moves once. */
+.come .card{animation:come .5s var(--ease) both;animation-delay:calc(var(--i)*55ms)}
+@keyframes come{from{opacity:0;transform:translateY(2.6vw)}}
+.card.sel .pic:after,.card.over .pic:after{content:"";position:absolute;inset:-20% auto -20% 0;width:45%;background:linear-gradient(100deg,transparent,#ffffff40 50%,transparent);transform:translateX(-120%);animation:gleam .75s .16s ease-out}
+.aims .card.sel:not(.over) .pic:after{content:none}
+@keyframes gleam{to{transform:translateX(330%)}}
+.app svg{transition:transform .5s var(--ease),opacity .3s}
+.app.sel svg{transform:translate(-1.5vw,-1.1vw) rotate(-10deg) scale(1.24);opacity:.42}
+@media(prefers-reduced-motion:reduce){*,:after{transition:none!important;animation:none!important}}
 </style></head><body>
-<div id="back"><canvas></canvas><canvas></canvas></div>
+<div id="back"><canvas></canvas><canvas></canvas><div id="glow"><i></i><i></i></div><div id="shape"></div></div>
 <div id="top"><svg viewBox="24 28 56 52"><path fill="#80282d" d="M71.3,40.63 A15,15 0 0 1 71.3,67.37 A20.7,20.7 0 0 0 71.3,40.63 Z"/><path fill="#bc3e3a" d="M63.52,37.55 A18.3,18.3 0 0 1 63.52,70.45 A24.4,24.4 0 0 0 63.52,37.55 Z"/><path fill="#ff5a4d" d="M33,32 H45.5 A22,22 0 0 1 45.5,76 H33 A5,5 0 0 1 28,71 V37 A5,5 0 0 1 33,32 Z"/><circle cx="45.5" cy="54" r="10.8" fill="#fff6f2"/></svg><span id="clock"></span></div>
 <div id="home"><div id="say"><b></b><p><u hidden><i></i></u><span></span></p></div>
 <div id="rows"></div><div id="mark"></div></div>
@@ -101,6 +130,14 @@ const LINE=4,STEP=22.9,HEAD=3.3,FILM=16.4,APP=9.6;
 /* Shapes of our own for the services, in the order of the PC's list. */
 const SHAPE=['M12 1l3 8 8 .5-6.300 5 2.300 8L12 17.500 5 22.500l2.300-8L1 9.500 9 9z','M4 5v14l16-7z','M5 2h4l6 13V2h4v20h-4L9 9v13H5z','M2 6h20v12H2zM10 9v6l5-3z'];
 const PLAY='M7 4.500v15l12.500-7.500z',ANEW='M12 5V1.500L6.500 6 12 10.500V7a5.500 5.500 0 11-5.500 5.500h-2A7.500 7.500 0 1012 5z';
+const root=document.documentElement.classList,calm=matchMedia('(prefers-reduced-motion:reduce)');
+const glide=(e,from,ms,delay)=>{if(!calm.matches)e.animate([from,{}],{duration:ms,delay,easing:'cubic-bezier(.2,.8,.2,1)',fill:'backwards'})};
+/* Words and buttons rise into their place one after the other, and the line of what was seen fills. */
+const rise=l=>l.forEach((e,i)=>glide(e,{opacity:.1,transform:'translateY(1.1vw)'},420,i*55));
+const fill=e=>glide(e,{transform:'scaleX(0)'},700,150);
+let resting=0;
+function awake(){root.remove('rest');clearTimeout(resting);resting=setTimeout(()=>root.add('rest'),180000)}
+awake();
 let services=[],films=null,rows=[],sets=[],r=0,moved=false,busy=false,last='';
 /* A set that was opened, with the place one comes back to, and the film whose page is open. */
 let inside=null,page=null;
@@ -132,7 +169,7 @@ function card(o){
 /* A row is only made once it comes near, and leaves the page when it is far away. */
 function make(w){
  const e=el('div','row'+(w.more?' more':'')),l=el('div','line');e.style.top=w.y+'vw';e.append(el('h2','',w.name),l);
- w.cards=w.all.map((o,i)=>{const c=card(o);c.place=[w,i];c.onclick=()=>{adopt();r=rows.indexOf(w);w.c=i;show();go()};l.append(c);return c});
+ w.cards=w.all.map((o,i)=>{const c=card(o);c.place=[w,i];c.style.setProperty('--i',Math.min(i,5));c.onclick=()=>{adopt();r=rows.indexOf(w);w.c=i;show();go()};l.append(c);return c});
  w.line=l;return w.el=e;
 }
 const key=o=>o.film?o.film.id:o.app?'n'+o.n:'set '+o.set;
@@ -163,16 +200,20 @@ function build(){
  if(set){inside={set:set.set,rows:home,r:h};rows=lay([[set.set,set.films.map(film),true]]);r=back(rows,was)}
  else{inside=null;rows=home;r=h}
  if(page){const f=whole.find(f=>f.id===page.film.id);page=f?{...page,film:f}:null;if(page)page.c=Math.min(page.c,(page.low?others(f):doing(f)).length-1);if(page&&page.c<0){page.low=false;page.c=0}}
- clear();show();
+ clear();if(!risen)come();show();
 }
 /* The rows are other ones now. */
 function clear(){leave();$('rows').replaceChildren();last=''}
-function enter(s){inside={set:s.set,rows,r};rows=lay([[s.set,s.films.map(f=>({film:f})),true]]);r=0;clear();show()}
+let coming=0;
+function come(){const c=$('rows').classList;c.add('come');clearTimeout(coming);coming=setTimeout(()=>c.remove('come'),1000)}
+function enter(s){inside={set:s.set,rows,r};rows=lay([[s.set,s.films.map(f=>({film:f})),true]]);r=0;clear();come();show()}
 function out(){rows=inside.rows;r=inside.r;inside=null;rows.forEach(w=>w.el=null);clear();show()}
-let later=0,first=true;
+let later=0,first=true,risen='',rose=0;
+/* Only what is new rises, and nothing while an arrow is held. */
+function fresher(what){const t=performance.now(),quick=t-rose<250,same=what===risen;risen=what;rose=t;return !quick&&!same}
 function show(){
  const w=rows[r];if(!w)return;
- $('home').hidden=!!page;$('page').hidden=!page;
+ $('home').hidden=!!page;$('page').hidden=!page;root.toggle('paged',!!page);
  if(page)return sheet();
  rows.forEach((o,i)=>{
   if(i>=r-1&&i<=r+2){if(!o.el)make(o);if(!o.el.isConnected)$('rows').append(o.el)}else if(o.el&&(i<r-4||i>r+5)){o.el.remove();o.el=null}
@@ -193,6 +234,7 @@ function large(w,o){
  const [t,p]=$('say').children,title=name(o),s=f?seen(f):0;
  t.textContent=title;t.className=title.length>22?'long':'';
  p.lastChild.textContent=f?about(f):o.app?'Opens with your own sign-in':years(o.films);p.firstChild.hidden=!s;p.firstChild.firstChild.style.width=s+'%';
+ if(fresher(key(o))){rise([t,p]);fill(p.firstChild.firstChild)}
  // The large picture changes, and the phone is told, only where one stops.
  stop(()=>{behind(o);tell(f?{t:'at',id:f.id}:o.app?{t:'at',n:o.n}:{t:'at'})});
 }
@@ -223,6 +265,7 @@ function again(){clearTimeout(edge);edge=setTimeout(()=>{if(over)over.classList.
 addEventListener('mousemove',e=>{
  const was=spot;spot=[e.clientX,e.clientY,e.screenX,e.screenY];
  if(!was||busy||was[2]===e.screenX&&was[3]===e.screenY)return; // the page moved, not the pointer
+ awake();
  const c=document.documentElement.classList;clearTimeout(rests);
  if(performance.now()-aimed>4500){c.add('mouse');rests=setTimeout(()=>c.remove('mouse'),4000)}
  hover(e.target);
@@ -248,6 +291,7 @@ function sheet(){
   $('do').replaceChildren(...doing(f).map(([d,n,u,at],i)=>{const e=el('div',i?'':'first'),w=el('span','',n);if(u)w.append(el('small','',u));e.append(draw(d),w);e.onclick=()=>play(f,at);return e}));
   $('more').hidden=!l.length;$('more').firstChild.textContent='More in this set';
   $('more').lastChild.replaceChildren(...l.map(o=>{const e=el('div','m');e.append(face(el('div','face',o.title.slice(0,1)),o));e.onclick=()=>open(o);return e}));
+  if(fresher('page '+f.id)){rise([t,a,b,...$('do').children,...$('more').lastChild.children]);fill(b.firstChild.firstChild)}
   stop(()=>{behind({film:f},true);tell({t:'at',id:f.id})});
  }
  [...$('do').children].forEach((e,i)=>e.classList.toggle('sel',!page.low&&i===page.c));
@@ -288,6 +332,8 @@ async function behind(o,full=!!page){
  if(src){i=new Image();i.src=src;try{await i.decode()}catch{i=null}}
  const left=until-performance.now();if(left>0)await new Promise(r=>setTimeout(r,left));
  if(n!==turnOf)return;
+ root.toggle('app-on',!!o.app);
+ if(o.app){$('glow').style.setProperty('--c',o.app.color);$('shape').replaceChildren(draw(SHAPE[o.n]||''))}
  const old=backs[front],b=backs[front^=1];shown=want;until=performance.now()+320;
  paint(b,i,color,full);
  old.style.cssText='z-index:0;opacity:1';b.style.cssText='z-index:1;opacity:0';b.offsetWidth;b.style.cssText='z-index:1;opacity:1;transition:opacity .3s';
@@ -310,6 +356,7 @@ function go(){
  wait(o.app.name,o.app.color,true);tell({t:'site',n:o.n});
 }
 function press(k){
+ awake();
  if(busy){if(k==='back')ready();return}
  document.documentElement.classList.remove('mouse');
  adopt();const w=rows[r];if(!w)return;
@@ -336,7 +383,7 @@ let slow=0;
 pc.addEventListener('message',e=>{const m=e.data;
  if(m.t==='key')press(m.k);
  else if(m.t==='site')straight(m.n);
- else if(m.t==='home')ready();
+ else if(m.t==='home'){awake();ready()}
  else if(m.t==='aim'){aimed=m.on?performance.now():-1e9;if(m.on)document.documentElement.classList.remove('mouse')}
  // The disk with the films may be asleep; then the services come first.
  else if(m.t==='services'){services=m.list;slow=setTimeout(build,films?0:500)}

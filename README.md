@@ -92,6 +92,8 @@ from the browser's address bar, kept only in memory, and never leaves the PC.
 
 ## How things work
 
+- What moves by itself on the TV's home page is only ever moved, turned or faded, rests after three minutes without a
+  key, and stops while a film or a service is open.
 - TV mode shows a service only once its page has drawn something; until then its colour covers for it. The service that
   was left last sleeps, muted, so that it is there again at once. It is closed when less than 400 MB of memory are free,
   after 15 minutes, or when another one is opened.
