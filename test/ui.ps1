@@ -311,6 +311,13 @@ try {
     Check 'a sign-in goes on to the password' ((See 'Password' 6000) -ne $null -and (Says 'page box mail me')); Shell input text abc; Check 'which is typed too' (Says 'page box pass abc'); $s = Secret; [void](Tap 'Back to the arrows')
     Check "no picture can be taken of a password ($s), but of what follows ($(Start-Sleep 1; Secret))" ($s -match 'app' -and -not (Secret))
     [void](Tap 'Open Netflix'); Check 'a service opens straight from the remote' ((Says 'site Netflix') -and (See 'On the TV' 15000) -ne $null)
+    # A film of the service: back and on take the keyboard's place, and go with the film.
+    Check 'without a film there is the keyboard, and no ten seconds' ((See 'Type on the TV') -ne $null -and -not (Find 'Back 10 seconds'))
+    Start-Sleep 1; foreach ($k in @('Right', 'Up') + @('Left') * 5 + @('Right') * 2) { [void](Tap $k); Start-Sleep -Milliseconds 250 }; [void](Tap 'OK')
+    Check 'a film of a service brings ten seconds back and on' ((Says 'page A film') -and (See 'Back 10 seconds' 6000) -ne $null -and (See 'Forward 10 seconds') -ne $null -and -not (Find 'Type on the TV')); Shot 'tv-service-film'
+    Check 'on works' ((Tap 'Forward 10 seconds') -and (Says 'page got ArrowRight')); Check 'and back' ((Tap 'Back 10 seconds') -and (Says 'page got ArrowLeft'))
+    Turn 1; Check 'they are there sideways' ((See 'Back 10 seconds') -ne $null -and (See 'Forward 10 seconds') -ne $null); Shot 'wide-tv-service-film'; Turn 0
+    [void](Tap 'Back'); Check 'they go with the film' ((See 'Type on the TV' 8000) -ne $null -and -not (Find 'Forward 10 seconds'))
     Check 'the pointer takes the place of the arrows' ((Until 9000 { [void](Tap 'Touchpad' 1000); (See 'Slide to move the pointer' 700) -ne $null })); Shot 'tv-pointer'
     $s = See 'Slide to move the pointer'; Remove-Item "$tmp\hand.txt" -ErrorAction SilentlyContinue; Drag ($s.X - 200) ($s.Y - 200) ($s.X + 100) ($s.Y - 200) 300; Shell input tap $s.X ($s.Y - 200)
     Check 'a finger that slides moves it, a tap clicks' (Until 3000 { $h = @(Get-Content "$tmp\hand.txt" -ErrorAction SilentlyContinue); ($h -like 'by *' -or $h -like 'By*') -and ($h -like '*click*') })

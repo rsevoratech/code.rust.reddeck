@@ -520,6 +520,12 @@
       return { seen, play: !!v && !v.paused && !v.ended, watch: watching(), title: document.title, box: chosen(), fill: tube && !field() && !document.fullscreenElement && !!v && v.readyState > 2 && !v.paused };
     }
     if (k === 'play') { if (v) v.paused ? v.play().catch(() => {}) : v.pause(); return { done: true }; }
+    if (k === 'back10' || k === 'on10') {
+      // Never into a text box. YouTube's arrows go five seconds; it has other keys for ten.
+      if (!watching() || field()) return {};
+      const tube = /(^|\.)youtube\.com$/.test(location.hostname);
+      return send(k === 'on10' ? (tube ? 'l' : 'ArrowRight') : tube ? 'j' : 'ArrowLeft');
+    }
     if (k === 'aim') { aimed = n ? performance.now() : -1e9; if (n) hide(); return { done: true }; }
     tapped = performance.now();
     bare = false;

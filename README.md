@@ -19,7 +19,7 @@ An old Android phone as a control deck for a Windows PC. Four screens, and a TV 
   window of their own, larger than on a desk; the arrows move a white frame through them. The remote has three ways:
   arrows, a touchpad, and pointing with the phone, which moves a large pointer: a tap clicks, a slide scrolls, a
   resting thumb holds it still. While a film of a service runs the arrows are the film's: left and right go back and
-  on, OK pauses, up and down bring its buttons, and a list such as the subtitles opens with OK and closes with Back.
+  on, OK pauses, keys for ten seconds back and on work in all three ways, up and down bring its buttons, and a list such as the subtitles opens with OK and closes with Back.
   OK on a text box brings the phone's keyboard, with a row of figures, for searches and the first sign-in.
 
 While something plays it is on the phone's **lock screen** too, with pause, ten seconds back or on, and the phone's volume
@@ -78,7 +78,7 @@ from the browser's address bar, kept only in memory, and never leaves the PC.
 - Pictures of windows (`shots.rs`) are taken only while the phone shows that screen, are never written to a file by Red
   Deck, and leave the phone's memory with that screen. There are none of private windows, of browsers whose private
   windows cannot be told apart (all but Edge and Chrome), or of programs that forbid recording their window.
-- TV mode (`tv.rs`) runs in the browser part of Windows (WebView2) and opens no port. The phone sends one of twelve keys, a
+- TV mode (`tv.rs`) runs in the browser part of Windows (WebView2) and opens no port. The phone sends one of fourteen keys, a
   volume from 0 to 100, the place of a service in a fixed list, or text as above.
   The home page comes out of the program itself and can load nothing else; it names films by their id and services by
   their place in a fixed list. Services see none of that: they get no messages, downloads, windows, camera or place,

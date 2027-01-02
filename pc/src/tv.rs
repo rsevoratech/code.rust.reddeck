@@ -76,6 +76,9 @@ pub enum Key {
     Back,
     Home,
     Play,
+    /// Ten seconds back or on in the film, whatever is chosen there.
+    Earlier,
+    Later,
     Louder,
     Quieter,
     /// The volume of the PC, 0 to 100.
@@ -101,6 +104,8 @@ impl Key {
             "back" => Key::Back,
             "home" => Key::Home,
             "play" => Key::Play,
+            "back10" => Key::Earlier,
+            "on10" => Key::Later,
             "louder" => Key::Louder,
             "quieter" => Key::Quieter,
             "vol" => Key::Loud(v["v"].as_u64().filter(|n| *n <= 100)? as u8),
@@ -118,6 +123,8 @@ impl Key {
             Key::Ok => "ok",
             Key::Back => "back",
             Key::Play => "play",
+            Key::Earlier => "back10",
+            Key::Later => "on10",
             _ => "",
         }
     }
@@ -319,6 +326,8 @@ struct Screen {
     on: On,
     at: At,
     plays: bool,
+    /// Whether a film of the service fills the screen.
+    film: bool,
     /// The page a video was made to fill the screen on, so that it is done once only.
     filled: String,
     field: Option<Field>,
@@ -363,7 +372,7 @@ fn run(app: &Arc<App>) -> windows::core::Result<()> {
         RegisterClassExW(&class); // the second time it is there already
         let r = monitor();
         let h = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, w!("Red Deck TV"), WS_POPUP | WS_CLIPCHILDREN, r.left, r.top, r.right - r.left, r.bottom - r.top, None, None, Some(inst), None)?;
-        S.set(Some(Screen { app: app.clone(), wnd: h, env: None, home: None, site: None, shown: false, asked: Instant::now(), kept: None, on: On::Nothing, at: At::Home, plays: false, filled: String::new(), field: None, loud: loud(), browser: None, dropped: None, pointer: None, aimed: None }));
+        S.set(Some(Screen { app: app.clone(), wnd: h, env: None, home: None, site: None, shown: false, asked: Instant::now(), kept: None, on: On::Nothing, at: At::Home, plays: false, film: false, filled: String::new(), field: None, loud: loud(), browser: None, dropped: None, pointer: None, aimed: None }));
         let _ = ShowWindow(h, SW_SHOW);
         crate::desk::front(h);
         app.tv.wnd.store(h.0 as isize, SeqCst);
@@ -698,7 +707,7 @@ fn uncover() {
 /// Opens a service. The home page covers for it until there is something to see.
 fn site(n: usize) {
     let Some((h, Some(env), kept)) = with(|s| {
-        (s.at, s.filled, s.field, s.plays, s.shown, s.asked) = (At::Site(n), String::new(), None, false, false, Instant::now());
+        (s.at, s.filled, s.field, s.plays, s.film, s.shown, s.asked) = (At::Site(n), String::new(), None, false, false, false, Instant::now());
         (s.wnd, s.env.clone(), s.kept.take())
     }) else {
         return;
@@ -821,7 +830,7 @@ fn keep(h: HWND, n: usize, v: View) {
 /// Back to the home page, from wherever it is. With `next` it only covers for the service that comes now.
 fn go_home(next: Option<usize>) {
     let Some((app, h, was, site, shown, home)) = with(|s| {
-        (s.plays, s.field) = (false, None);
+        (s.plays, s.film, s.field) = (false, false, None);
         let was = std::mem::replace(&mut s.at, At::Home);
         if let At::Film(id, _, from, false) = &was {
             s.dropped = Some((id.clone(), *from));
@@ -893,7 +902,7 @@ fn tell_phones() {
         };
         let apps: Vec<_> = SERVICES.iter().map(|s| json!([s.0, s.2])).collect();
         let field = s.field.as_ref().map(|f| json!({"n": f.n, "kind": f.kind, "hint": f.hint, "text": f.text}));
-        (s.app.clone(), json!({"t": "tv", "on": true, "at": at, "name": name, "play": s.plays, "busy": busy, "film": film, "n": n, "apps": apps, "box": field, "vol": s.loud}))
+        (s.app.clone(), json!({"t": "tv", "on": true, "at": at, "name": name, "play": s.plays, "watch": s.film, "busy": busy, "film": film, "n": n, "apps": apps, "box": field, "vol": s.loud}))
     }) else {
         return;
     };
@@ -1012,6 +1021,7 @@ fn act(m: Msg) {
         }
         Msg::Key(Key::Home) if at != At::Home => go_home(None),
         Msg::Key(k) => match at {
+            At::Home if matches!(k, Key::Earlier | Key::Later) => {}
             At::Home => post(&json!({"t": "key", "k": if k == Key::Home { "top" } else { k.name() }}).to_string()),
             At::Site(_) => {
                 if let Some(v) = site.filter(|_| shown) {
@@ -1022,8 +1032,8 @@ fn act(m: Msg) {
             }
             At::Film(..) => {
                 let what = match k {
-                    Key::Left => What::Skip(-10_000),
-                    Key::Right => What::Skip(10_000),
+                    Key::Left | Key::Earlier => What::Skip(-10_000),
+                    Key::Right | Key::Later => What::Skip(10_000),
                     Key::Ok | Key::Play => What::Toggle,
                     Key::Up => return volume(Key::Louder),
                     Key::Down => return volume(Key::Quieter),
@@ -1127,11 +1137,11 @@ fn answered(v: &View, k: &str, a: &Value) {
             }
             return;
         }
-        let plays = a["play"] == true;
+        let (plays, film) = (a["play"] == true, a["watch"] == true);
         let new = with(|s| {
             let field = read(&a["box"], s.field.as_ref());
-            let same = s.plays == plays && s.field == field;
-            (s.plays, s.field) = (plays, field);
+            let same = s.plays == plays && s.film == film && s.field == field;
+            (s.plays, s.film, s.field) = (plays, film, field);
             !same
         });
         if new == Some(true) {
@@ -1202,6 +1212,8 @@ fn press(v: &View, key: &str) {
         "Enter" => (key, 13, "\r"),
         " " => ("Space", 32, " "),
         "f" => ("KeyF", 70, "f"),
+        "j" => ("KeyJ", 74, "j"),
+        "l" => ("KeyL", 76, "l"),
         _ => return,
     };
     log(&format!("key {code}"));
@@ -1346,6 +1358,7 @@ mod tests {
     fn only_known_keys() {
         let k = |a: &str| Key::parse(&json!({"a": a}));
         assert_eq!((k("up"), k("close")), (Some(Key::Up), Some(Key::Close)));
+        assert!(["back10", "on10"].iter().all(|a| k(a).is_some_and(|k| k.name() == *a)));
         assert!(k("https://example.com").is_none() && Key::parse(&json!({})).is_none());
         assert_eq!((k("site0"), k("site3")), (Some(Key::Site(0)), Some(Key::Site(3))));
         assert!(["site", "site4", "site03", "site-1", "site+1", "site99999999999999999999"].iter().all(|a| k(a).is_none()));

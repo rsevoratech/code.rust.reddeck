@@ -17,7 +17,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * The remote of TV mode: what is on the TV; arrows, a touchpad or the phone itself as a pointer; four keys, how loud the
+ * The remote of TV mode: what is on the TV; arrows, a touchpad or the phone itself as a pointer; a row of keys, how loud the
  * PC is, and the services. The PC decides what a key does where it is. While a film plays there a remote of its own takes the place, and for a text box a keyboard.
  */
 final class TvScreen {
@@ -25,7 +25,7 @@ final class TvScreen {
     private final MainActivity app;
     private final Ui ui;
     private final TextView title, under;
-    private final ImageView play, keyboard;
+    private final ImageView play, keyboard, earlier, later;
     private final View main;
     /** The three ways to move about, each with its word, and which of them is chosen. */
     static final int ARROWS = 0, TOUCH = 1, POINT = 2;
@@ -78,16 +78,21 @@ final class TvScreen {
 
         play = key(R.drawable.ic_play, "Play");
         keyboard = key(R.drawable.ic_keyboard, "Type on the TV");
-        ImageView[] keys = {key(R.drawable.ic_back, "Back"), key(R.drawable.ic_home, "Home"), play, keyboard};
+        int high = wide ? 50 : 62;
+        earlier = ten(R.drawable.ic_back10, "Back 10 seconds", high);
+        later = ten(R.drawable.ic_skip10, "Forward 10 seconds", high);
+        ImageView[] keys = {key(R.drawable.ic_back, "Back"), key(R.drawable.ic_home, "Home"), earlier, play, later, keyboard};
         now(keys[0], "back", false);
         now(keys[1], "home", false);
         now(play, "play", false);
+        now(earlier, "back10", false);
+        now(later, "on10", false);
         keyboard.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             type();
         });
         LinearLayout four = ui.row();
-        for (int i = 0; i < 4; i++) four.addView(keys[i], ui.margins(new LinearLayout.LayoutParams(0, -1, 1), i == 0 ? 0 : 5, 0, i == 3 ? 0 : 5, 0));
+        for (int i = 0; i < keys.length; i++) four.addView(keys[i], ui.margins(new LinearLayout.LayoutParams(0, -1, 1), i == 0 ? 0 : 5, 0, i > 3 ? 0 : 5, 0));
 
         loud = new Loudness(ui, true, app::loud);
 
@@ -178,6 +183,15 @@ final class TvScreen {
         ui.press(v, Ui.GLASS, 24, name, x -> {});
         v.setPadding(0, 0, 0, 0);
         v.setScaleType(ImageView.ScaleType.CENTER);
+        return v;
+    }
+
+    /** A key with a figure in it, which has to be larger to be read. */
+    private ImageView ten(int icon, String name, int high) {
+        ImageView v = key(icon, name);
+        int p = ui.dp((high - 36) / 2);
+        v.setPadding(0, p, 0, p);
+        v.setScaleType(ImageView.ScaleType.FIT_CENTER);
         return v;
     }
 
@@ -384,7 +398,7 @@ final class TvScreen {
     }
 
     /**
-     * What the PC said last: {"on", "at": home, site or film, "busy": on its way, "name", "play", "film": its id, "n":
+     * What the PC said last: {"on", "at": home, site or film, "busy": on its way, "name", "play", "watch": a film of the service fills the screen, "film": its id, "n":
      * the service's place in "apps", which are names with colours, "box": the text box that is chosen}; null before it said anything.
      */
     void set(JSONObject m) {
@@ -416,6 +430,11 @@ final class TvScreen {
         Ui.show(main, !open);
         if (open) movie.set(film, m.optString("name"));
         typing.set(on && app.onTv() ? m.optJSONObject("box") : null, service == null ? "" : service.optString(0));
+        // While a film of a service runs there is nothing to type, but something to go back and on in.
+        boolean watch = on && m.optBoolean("watch") && !typing.waits();
+        Ui.show(earlier, watch);
+        Ui.show(later, watch);
+        Ui.show(keyboard, !watch);
         // Bright while there is a box to type in.
         keyboard.setImageTintList(ColorStateList.valueOf(typing.waits() ? Ui.INK : Ui.FAINT));
         // A PC whose magic remote was switched off has no pointer to move.

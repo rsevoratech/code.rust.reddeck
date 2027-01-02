@@ -245,7 +245,11 @@ public final class TestTv {
         TestPhone.check("Back closes a question of the page", says("page dialog closed", 5000) >= 0);
         keys("left", "ok");
         TestPhone.check("a film of the service opens", says("page A film", 6000) >= 0);
-        TestPhone.check("the phone sees it play", tv(5000, x -> x.optBoolean("play")) != null);
+        TestPhone.check("the phone sees it play, and that it fills the screen", tv(5000, x -> x.optBoolean("play") && x.optBoolean("watch")) != null);
+        keys("on10");
+        TestPhone.check("ten seconds on", says("page got ArrowRight", 4000) >= 0);
+        keys("back10");
+        TestPhone.check("ten seconds back", says("page got ArrowLeft", 4000) >= 0);
         keys("right");
         TestPhone.check("right skips in the film", says("page got ArrowRight", 4000) >= 0);
         keys("ok");
@@ -257,6 +261,8 @@ public final class TestTv {
         keep("film");
         keys("right", "ok");
         TestPhone.check("up brings the film's buttons, which can be chosen", says("page next", 4000) >= 0);
+        keys("on10");
+        TestPhone.check("ten seconds on work while a button is chosen", says("page got ArrowRight", 4000) >= 0);
         keys("up", "left");
         TestPhone.check("on the time bar left goes back in the film", says("page got ArrowLeft", 4000) >= 0);
         keys("ok");
@@ -276,6 +282,7 @@ public final class TestTv {
         TestPhone.check("Back closes it, not the film", says("page menu closed", 4000) >= 0);
         keys("back", "back");
         TestPhone.check("Back leaves the film", says("page Test service", 6000) >= 0 || says("page ", 100) >= 0);
+        TestPhone.check("the phone is told that no film is there any more", !new JSONObject(p.tv).optBoolean("watch") || tv(4000, x -> !x.optBoolean("watch")) != null);
         Thread.sleep(800);
         keys("right", "up", "left", "left", "left", "left", "right", "right", "right", "right", "ok");
         TestPhone.check("a page with cards that are no links", says("page Cards", 6000) >= 0);
